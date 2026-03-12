@@ -1,6 +1,11 @@
 import { test, expect } from '@playwright/test';
 
 test.describe('מערכת הודעות נכנסות', () => {
+    test('ניסיון גישה לדף ההודעות ללא התחברות', async ({ page }) => {
+        await page.goto('/messages');
+        await expect(page.getByRole('heading', { name: 'התחברות' })).toBeVisible();
+    });
+
     test('תהליך התחברות והצגת הודעות', async ({ page }) => {
         // הפעלת לוגים של הקונסול
         page.on('console', msg => console.log(`[Browser] ${msg.text()}`));
@@ -90,5 +95,47 @@ test.describe('מערכת הודעות נכנסות', () => {
         await expect(
             page.locator('.bg-red-100')
         ).toContainText('נא להזין שם משתמש וסיסמה', { timeout: 30000 });
+    });
+
+    test('התחברות עם שם משתמש בלבד', async ({ page }) => {
+        await page.goto('/');
+        await page.getByLabel('שם משתמש:').fill('testuser');
+        await page.getByRole('button', { name: 'התחבר' }).click();
+        await page.waitForLoadState('networkidle');
+        await expect(page.locator('.bg-red-100')).toContainText('נא להזין שם משתמש וסיסמה');
+    });
+
+    test('התחברות עם סיסמה בלבד', async ({ page }) => {
+        await page.goto('/');
+        await page.getByLabel('סיסמה:').fill('testpass');
+        await page.getByRole('button', { name: 'התחבר' }).click();
+        await page.waitForLoadState('networkidle');
+        await expect(page.locator('.bg-red-100')).toContainText('נא להזין שם משתמש וסיסמה');
+    });
+
+    test('התחברות עם תווים מיוחדים', async ({ page }) => {
+        await page.goto('/');
+        await page.getByLabel('שם משתמש:').fill('test@#$%^&*');
+        await page.getByLabel('סיסמה:').fill('pass@#$%^&*');
+        await page.getByRole('button', { name: 'התחבר' }).click();
+        await page.waitForLoadState('networkidle');
+        await expect(page.locator('.bg-red-100')).toBeVisible();
+    });
+
+    test('בדיקת השבתת כפתורים בזמן טעינה', async ({ page }) => {
+        await page.goto('/');
+        
+        // לחיצה על כפתור התחבר
+        const loginButton = page.getByRole('button', { name: 'התחבר' });
+        await loginButton.click();
+        
+        // בדיקה שהכפתור מושבת בזמן הטעינה
+        await expect(loginButton).toBeDisabled();
+        
+        // המתנה לסיום הטעינה
+        await page.waitForLoadState('networkidle');
+        
+        // בדיקה שהכפתור חזר להיות פעיל
+        await expect(loginButton).toBeEnabled();
     });
 });

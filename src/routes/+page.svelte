@@ -17,6 +17,9 @@
     <div class="flex flex-col items-center mb-8">
         <img src="/sms-auth-logo.svg" alt="SMS Authentication Logo" class="w-24 h-24 mb-4" />
         <h1 class="text-3xl font-bold text-center text-gray-800">הודעות SMS נכנסות</h1>
+        {#if data.phoneNumber}
+            <p class="text-lg text-center text-gray-600 mt-2">מספר טלפון: {data.phoneNumber}</p>
+        {/if}
     </div>
     
     {#if !isAuthenticated}

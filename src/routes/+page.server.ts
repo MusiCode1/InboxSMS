@@ -30,13 +30,15 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
         apiLogger.debug({ count: messages.length }, 'התקבלו הודעות');
         return {
             messages,
-            authenticated: true
+            authenticated: true,
+            phoneNumber: env.API_USERNAME
         };
     } catch (error) {
         apiLogger.error({ error: error instanceof Error ? error.message : 'unknown error' }, 'שגיאה בטעינת הודעות');
         return {
             messages: [],
-            authenticated: false
+            authenticated: false,
+            phoneNumber: env.API_USERNAME
         };
     }
 };

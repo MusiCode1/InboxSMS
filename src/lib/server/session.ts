@@ -7,32 +7,39 @@ const SESSION_TTL = 24 * 60 * 60; // תוקף סשן - 24 שעות בשניות
 export async function createSession(userId: string): Promise<string> {
     const sessionId = uuidv4();
     const now = Math.floor(Date.now() / 1000);
-    
+
     const sessionData: SessionData = {
         userId,
         createdAt: now,
         expiresAt: now + SESSION_TTL
     };
-    
+
     authLogger.info({ sessionId, userId }, 'יצירת סשן חדש');
-    
-    // שמירת הסשן ב-Redis עם TTL
-    await redis.set(`session:${sessionId}`, JSON.stringify(sessionData));
-    await redis.expire(`session:${sessionId}`, SESSION_TTL);
-    
-    return sessionId;
+
+    try {
+        // שמירת הסשן ב-Redis עם TTL
+        await redis.set(`session:${sessionId}`, JSON.stringify(sessionData));
+        await redis.expire(`session:${sessionId}`, SESSION_TTL);
+
+        return sessionId;
+    } catch (error) {
+        authLogger.error(error);
+        throw error;
+    }
+
+
 }
 
 export async function getSession(sessionId: string): Promise<SessionData | null> {
     authLogger.debug({ sessionId }, 'קבלת סשן');
-    
+
     try {
         const data = await redis.get(`session:${sessionId}`);
         if (!data) {
             authLogger.debug('סשן לא נמצא');
             return null;
         }
-        
+
         // בדיקה אם הנתונים כבר מפורסרים
         const session = typeof data === 'string' ? JSON.parse(data) : data as SessionData;
         const now = Math.floor(Date.now() / 1000);
@@ -50,7 +57,7 @@ export async function getSession(sessionId: string): Promise<SessionData | null>
             await deleteSession(sessionId);
             return null;
         }
-        
+
         authLogger.debug({ sessionId, userId: session.userId }, 'סשן תקין');
         return session;
     } catch (error) {
