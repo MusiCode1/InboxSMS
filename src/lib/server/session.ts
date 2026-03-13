@@ -1,6 +1,12 @@
 import { v4 as uuidv4 } from 'uuid';
-import { redis, type SessionData } from './redis';
+import { getKV } from './kv';
 import { authLogger } from './logger';
+
+export interface SessionData {
+    userId: string;
+    createdAt: number;
+    expiresAt: number;
+}
 
 const SESSION_TTL = 24 * 60 * 60; // תוקף סשן - 24 שעות בשניות
 
@@ -17,31 +23,27 @@ export async function createSession(userId: string): Promise<string> {
     authLogger.info({ sessionId, userId }, 'יצירת סשן חדש');
 
     try {
-        // שמירת הסשן ב-Redis עם TTL
-        await redis.set(`session:${sessionId}`, JSON.stringify(sessionData));
-        await redis.expire(`session:${sessionId}`, SESSION_TTL);
-
+        const kv = getKV();
+        await kv.set(`session:${sessionId}`, JSON.stringify(sessionData), SESSION_TTL);
         return sessionId;
     } catch (error) {
         authLogger.error(error);
         throw error;
     }
-
-
 }
 
 export async function getSession(sessionId: string): Promise<SessionData | null> {
     authLogger.debug({ sessionId }, 'קבלת סשן');
 
     try {
-        const data = await redis.get(`session:${sessionId}`);
+        const kv = getKV();
+        const data = await kv.get(`session:${sessionId}`);
         if (!data) {
             authLogger.debug('סשן לא נמצא');
             return null;
         }
 
-        // בדיקה אם הנתונים כבר מפורסרים
-        const session = typeof data === 'string' ? JSON.parse(data) : data as SessionData;
+        const session: SessionData = JSON.parse(data);
         const now = Math.floor(Date.now() / 1000);
 
         // בדיקה שהסשן מכיל את כל השדות הנדרשים
@@ -68,7 +70,8 @@ export async function getSession(sessionId: string): Promise<SessionData | null>
 
 export async function deleteSession(sessionId: string): Promise<void> {
     authLogger.info({ sessionId }, 'מחיקת סשן');
-    await redis.del(`session:${sessionId}`);
+    const kv = getKV();
+    await kv.del(`session:${sessionId}`);
 }
 
 export async function validateSession(sessionId: string | undefined): Promise<boolean> {

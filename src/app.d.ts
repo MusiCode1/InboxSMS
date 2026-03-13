@@ -10,7 +10,11 @@ declare global {
 			messages: import('$lib/types').Message[];
 			authenticated: boolean;
 		}
-		// interface Platform {}
+		interface Platform {
+			env?: {
+				SMS_INBOX?: KVNamespace;
+			};
+		}
 	}
 }
 

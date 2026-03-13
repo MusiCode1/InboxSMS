@@ -1,7 +1,7 @@
 import { env } from '$env/dynamic/private';
 import type { LoginResponse, MessagesResponse, Message } from '$lib/types';
 import { apiLogger } from './logger';
-import { redis } from './redis';
+import { getKV } from './kv';
 
 interface TokenData {
     token: string;
@@ -100,30 +100,32 @@ const tokenCache = {
     ttl: 60 * 60, // שעה אחת בשניות
 
     async get(): Promise<string | null> {
-        const storedData = await redis.get(this.key);
+        const kv = getKV();
+        const storedData = await kv.get(this.key);
         if (!storedData) return null;
 
         try {
-            const data: TokenData = JSON.parse(storedData.toString());
+            const data: TokenData = JSON.parse(storedData);
             if (Date.now() < data.expiresAt) {
                 apiLogger.debug('נמצא טוקן תקף במטמון');
                 return data.token;
             }
             apiLogger.debug('נמצא טוקן לא תקף במטמון');
-            await redis.del(this.key);
+            await kv.del(this.key);
         } catch (error) {
             apiLogger.error({ error }, 'שגיאה בקריאת טוקן מהמטמון');
-            await redis.del(this.key);
+            await kv.del(this.key);
         }
         return null;
     },
 
     async set(token: string): Promise<void> {
+        const kv = getKV();
         const tokenData: TokenData = {
             token,
             expiresAt: Date.now() + this.ttl * 1000
         };
-        await redis.set(this.key, JSON.stringify(tokenData));
+        await kv.set(this.key, JSON.stringify(tokenData), this.ttl);
         apiLogger.debug('טוקן נשמר במטמון');
     }
 };

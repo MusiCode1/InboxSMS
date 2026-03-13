@@ -1,0 +1,17 @@
+{
+	"$schema": "./node_modules/wrangler/config-schema.json",
+	"name": "sms-inbox",
+	"compatibility_date": "2026-03-13",
+	"pages_build_output_dir": ".svelte-kit/cloudflare",
+	"kv_namespaces": [
+		{
+			"binding": "SMS_INBOX",
+			"id": "53072c04b90a4cc2ae10c31b2d6c8f4e" // npx wrangler kv namespace create SMS_INBOX
+		},
+		{
+			"binding": "SMS_INBOX",
+			"id": "53072c04b90a4cc2ae10c31b2d6c8f4e",
+			"remote": true
+		}
+	]
+}
