@@ -1,12 +1,6 @@
 import { env } from '$env/dynamic/private';
 import type { LoginResponse, MessagesResponse, Message } from '$lib/types';
 import { apiLogger } from './logger';
-import { getKV } from './kv';
-
-interface TokenData {
-    token: string;
-    expiresAt: number;
-}
 
 interface ApiResponse {
     responseStatus: string;
@@ -38,7 +32,6 @@ const apiClient = {
             const data: T = await response.json();
             apiLogger.debug({ status: data.responseStatus }, `תשובת שרת ל${logPrefix}`);
 
-            // בדיקה שהתשובה תקינה ומכילה את כל השדות הנדרשים
             if (!data || typeof data !== 'object') {
                 throw new Error('תשובה לא תקינה מהשרת');
             }
@@ -56,7 +49,9 @@ const apiClient = {
         }
     },
 
+    // גיבוי: התחברות עם שם משתמש וסיסמה
     async login(): Promise<string> {
+        apiLogger.warn('ניסיון התחברות עם שם משתמש וסיסמה (גיבוי)', { username: this.username });
         return this.call<LoginResponse, string>(
             'Login',
             {
@@ -77,7 +72,7 @@ const apiClient = {
 
     async getMessages(token: string): Promise<Message[]> {
         return this.call<MessagesResponse, Message[]>(
-            'GetSmsIncomingLog',
+            'GetIncomingSms',
             {
                 token,
                 limit: 100
@@ -94,58 +89,27 @@ const apiClient = {
     }
 };
 
-// אובייקט לטיפול במטמון טוקנים
-const tokenCache = {
-    key: 'api_token',
-    ttl: 60 * 60, // שעה אחת בשניות
-
-    async get(): Promise<string | null> {
-        const kv = getKV();
-        const storedData = await kv.get(this.key);
-        if (!storedData) return null;
-
-        try {
-            const data: TokenData = JSON.parse(storedData);
-            if (Date.now() < data.expiresAt) {
-                apiLogger.debug('נמצא טוקן תקף במטמון');
-                return data.token;
-            }
-            apiLogger.debug('נמצא טוקן לא תקף במטמון');
-            await kv.del(this.key);
-        } catch (error) {
-            apiLogger.error({ error }, 'שגיאה בקריאת טוקן מהמטמון');
-            await kv.del(this.key);
-        }
-        return null;
-    },
-
-    async set(token: string): Promise<void> {
-        const kv = getKV();
-        const tokenData: TokenData = {
-            token,
-            expiresAt: Date.now() + this.ttl * 1000
-        };
-        await kv.set(this.key, JSON.stringify(tokenData), this.ttl);
-        apiLogger.debug('טוקן נשמר במטמון');
-    }
-};
-
-// פונקציות ציבוריות שמשלבות את שני האובייקטים
-export async function loginToApi(): Promise<string> {
-    // בדיקה אם יש טוקן תקף במטמון
-    const storedToken = await tokenCache.get();
-    if (storedToken) {
-        return storedToken;
+/**
+ * מחזיר טוקן API.
+ * ראשי: YEMOT_API_KEY מה-env (מפתח קבוע).
+ * גיבוי: התחברות עם username/password.
+ */
+export async function getApiToken(): Promise<string> {
+    apiLogger.debug('env:', { env })
+    const apiKey = env.YEMOT_API_KEY;
+    if (apiKey) {
+        apiLogger.debug('שימוש ב-API key קבוע');
+        return apiKey;
     }
 
-    // אין טוקן תקף, מבצע התחברות חדשה
-    const token = await apiClient.login();
-
-    // שמירת הטוקן החדש במטמון
-    await tokenCache.set(token);
-    return token;
+    apiLogger.warn('YEMOT_API_KEY לא מוגדר, נופל לחיבור עם שם משתמש וסיסמה');
+    return apiClient.login();
 }
 
-export async function getMessagesFromApi(token: string): Promise<Message[]> {
+/**
+ * שליפת הודעות מה-API (כולל קבלת טוקן).
+ */
+export async function fetchMessages(): Promise<Message[]> {
+    const token = await getApiToken();
     return apiClient.getMessages(token);
 }

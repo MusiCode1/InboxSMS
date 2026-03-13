@@ -1,5 +1,48 @@
 # InboxSMS - יומן פיתוח
 
+## 2026-03-13 20:30
+
+### שכתוב שכבת API, הפרדת לוגיקה עסקית, ועדכון מודל ההודעות
+
+מעבר לשימוש ב-`YEMOT_API_KEY` במקום username/password, הוצאת כל הלוגיקה העסקית מהראוט לשכבת service, ועדכון שמות שדות ב-Message לתואם את ה-API.
+
+#### מה בוצע?
+
+**1. שכתוב `api.ts` - פישוט אימות מול ימות**
+
+- מחיקת מנגנון Token Cache (שמירת טוקן ב-KV עם TTL)
+- הוספת `getApiToken()` - משתמש ב-`YEMOT_API_KEY` כברירת מחדל, נופל ל-login כגיבוי
+- הוספת `fetchMessages()` - פונקציה שמשלבת קבלת טוקן + שליפת הודעות
+- צמצום מ-~150 שורות ל-~114 שורות
+
+**2. יצירת `sms-service.ts` - הפרדת לוגיקה עסקית**
+
+- `authenticateClient()` - אימות משתמש מקומי (CLIENT_USERNAME/PASSWORD) + יצירת סשן + טעינת הודעות
+- `logoutClient()` - מחיקת סשן
+- `refreshMessages()` - רענון הודעות מה-API
+- `getPhoneNumber()` - מחזיר את מספר הטלפון מ-env
+
+**3. צמצום `+page.server.ts` - רק HTTP concerns**
+
+- מ-189 שורות ל-96 שורות
+- הראוט מטפל רק בקוקיז, redirect, form data
+- כל הלוגיקה העסקית ב-sms-service
+
+**4. עדכון מודל `Message` ורכיבי UI**
+
+- שמות שדות חדשים: `receive_date` (←`server_date`), `source` (←`phone`), `destination` (←`dest`)
+- עדכון `Message.svelte` ו-`MessageList.svelte` בהתאם
+- שימוש ב-`Props` interface עם טיפוס מיובא מ-`$lib/types`
+
+**5. תיקון `wrangler.jsonc`**
+
+- הסרת binding כפול ל-`SMS_INBOX` שנוצר אוטומטית (גרם לשגיאת deploy)
+
+#### החלטות ארכיטקטורה
+
+- **`YEMOT_API_KEY` כברירת מחדל**: טוקן קבוע מבטל את הצורך ב-cache ובמנגנון login מורכב. ה-login נשמר כגיבוי למקרה שה-API key לא מוגדר
+- **הפרדת service מ-route**: הראוט לא צריך לדעת על env vars או על מבנה הסשן - רק קוקיז ו-redirect. זה מאפשר שימוש חוזר בלוגיקה מראוטים נוספים בעתיד
+
 ## 2026-03-13 19:00
 
 ### ארכיטקטורת KV מודולרית + הכנה למעבר ל-Cloudflare Pages

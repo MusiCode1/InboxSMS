@@ -1,8 +1,8 @@
 export interface Message {
-    server_date: string;
-    phone: string;
     message: string;
-    dest: string;
+    source: string;
+    destination: string;
+    receive_date: string;
 }
 
 export interface LoginResponse {

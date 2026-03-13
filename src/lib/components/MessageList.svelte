@@ -69,7 +69,7 @@
 	</div>
 
 	<div class="space-y-4">
-		{#each messages as message (message.server_date + message.phone)}
+		{#each messages as message (message.receive_date + message.source)}
 			<Message {message} />
 		{/each}
 	</div>
