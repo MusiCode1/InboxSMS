@@ -7,7 +7,8 @@ declare global {
 			authenticated: boolean;
 		}
 		interface PageData {
-			messages: import('$lib/types').Message[];
+			grouped: Record<string, import('$lib/types').Message[]>;
+			phoneNumbers: string[];
 			authenticated: boolean;
 		}
 		interface Platform {

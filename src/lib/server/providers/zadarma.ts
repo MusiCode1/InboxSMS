@@ -2,12 +2,78 @@ import type { Message } from '$lib/types';
 import type { WebhookProvider } from './types';
 import { env } from '$env/dynamic/private';
 import { apiLogger } from '../logger';
+import { createHash, createHmac } from 'node:crypto';
 
 const DEFAULT_ALLOWED_IPS = '185.45.152.40,185.45.152.41,185.45.152.42,185.45.152.43';
+const ZADARMA_API_URL = 'https://api.zadarma.com/v1';
 
 function getAllowedIPs(): string[] {
     const raw = env.ZADARMA_ALLOWED_IPS || DEFAULT_ALLOWED_IPS;
     return raw.split(',').map((ip) => ip.trim());
+}
+
+function verifySignature(data: string, signature: string, secret: string): boolean {
+    const expected = Buffer.from(
+        createHmac('sha1', secret).update(data).digest('hex')
+    ).toString('base64');
+    return expected === signature;
+}
+
+function signApiRequest(data: string, secret: string): string {
+    const hex = createHmac('sha1', secret).update(data).digest('hex');
+    return Buffer.from(hex).toString('base64');
+}
+
+function md5(data: string): string {
+    return createHash('md5').update(data).digest('hex');
+}
+
+function httpBuildQuery(params: Record<string, string>): string {
+    return new URLSearchParams(params).toString().replace(/%20/g, '+');
+}
+
+async function zadarmaApiRequest(method: string, params: Record<string, string> = {}) {
+    const key = env.ZADARMA_KEY?.trim();
+    const secret = env.ZADARMA_SECRET?.trim();
+    if (!key || !secret) {
+        throw new Error('ZADARMA_KEY and ZADARMA_SECRET must be set');
+    }
+
+    params.format = 'json';
+
+    const sortedParams = Object.keys(params).sort().reduce((obj, k) => {
+        obj[k] = params[k];
+        return obj;
+    }, {} as Record<string, string>);
+
+    const paramsString = httpBuildQuery(sortedParams);
+    const signatureString = method + paramsString + md5(paramsString);
+    const signature = signApiRequest(signatureString, secret);
+
+    const response = await fetch(`${ZADARMA_API_URL}${method}?${paramsString}`, {
+        method: 'GET',
+        headers: { 'Authorization': `${key}:${signature}` }
+    });
+
+    if (!response.ok) {
+        const body = await response.text();
+        throw new Error(`Zadarma API error: ${response.status} ${body}`);
+    }
+    return response.json() as Promise<Record<string, unknown>>;
+}
+
+export async function fetchDirectNumbers(): Promise<string[]> {
+    try {
+        const data = await zadarmaApiRequest('/direct_numbers/');
+        const info = data?.info;
+        if (Array.isArray(info)) {
+            return info.map((n: { number: string }) => n.number);
+        }
+        return [];
+    } catch (error) {
+        apiLogger.error({ error: error instanceof Error ? error.message : 'unknown' }, 'Zadarma: שגיאה בשליפת מספרי טלפון');
+        return [];
+    }
 }
 
 export class ZadarmaProvider implements WebhookProvider {
@@ -36,6 +102,21 @@ export class ZadarmaProvider implements WebhookProvider {
         if (allowedIPs.length > 0 && !allowedIPs.includes(effectiveIP)) {
             apiLogger.warn({ ip: effectiveIP, clientIP }, 'Zadarma: IP לא מורשה');
             return false;
+        }
+
+        // אימות חתימה על שדה result
+        const secret = env.ZADARMA_SECRET?.trim();
+        if (secret) {
+            const formData = await request.clone().formData();
+            const result = formData.get('result')?.toString();
+            const signature = request.headers.get('Signature');
+            if (result && signature) {
+                if (!verifySignature(result, signature, secret)) {
+                    apiLogger.warn('Zadarma: חתימה לא תקינה');
+                    return false;
+                }
+                apiLogger.debug('Zadarma: חתימה מאומתת');
+            }
         }
 
         apiLogger.debug({ ip: effectiveIP }, 'Zadarma: IP מאומת');

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Message as MessageType } from '$lib/types';
+	import { formatPhone } from '$lib/utils/phone';
 
 	interface Props {
 		message: MessageType;
@@ -29,13 +30,13 @@
 <div class="mb-3 rounded-lg border border-gray-200 bg-gray-50 p-4">
 	<div class="mb-2 flex justify-between text-sm text-gray-600">
 		<span>תאריך: {new Date(message.receive_date).toLocaleString()}</span>
-		<span>מאת: {message.source}</span>
+		<span>מאת: {formatPhone(message.source)}</span>
 	</div>
 	<div class="text-gray-800">
 		{message.message}
 	</div>
 	<div class="mt-2 flex items-center justify-between text-sm text-gray-600">
-		<span>נשלח אל: {message.destination}</span>
+		<span>נשלח אל: {formatPhone(message.destination)}</span>
 		{#if findCode(message.message)}
 			<button
 				onclick={copyCode}

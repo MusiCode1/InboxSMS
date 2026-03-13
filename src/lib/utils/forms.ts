@@ -2,7 +2,8 @@ import type { Message } from '$lib/types';
 
 export interface RefreshResponse {
     success: boolean;
-    messages?: Message[];
+    grouped?: Record<string, Message[]>;
+    phoneNumbers?: string[];
 }
 
 export interface LogoutResponse {
@@ -13,6 +14,7 @@ export interface LogoutResponse {
 export interface LoginResponse {
     success: boolean;
     error?: string;
-    messages?: Message[];
+    grouped?: Record<string, Message[]>;
+    phoneNumbers?: string[];
     location?: string;
 }

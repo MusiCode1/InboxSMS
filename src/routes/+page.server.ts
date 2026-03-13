@@ -1,7 +1,7 @@
 import type { Actions, PageServerLoad } from './$types';
 import { redirect } from '@sveltejs/kit';
 import { dev } from '$app/environment';
-import { authenticateClient, logoutClient, refreshMessages, getPhoneNumber } from '$lib/server/sms-service';
+import { authenticateClient, logoutClient, refreshMessages, getPhoneNumber, getAvailablePhoneNumbers, groupMessagesByPhone } from '$lib/server/sms-service';
 import { authLogger, apiLogger } from '$lib/server/logger';
 
 const cookieOpts = { path: '/', httpOnly: true, secure: !dev, sameSite: 'lax' as const };
@@ -16,15 +16,19 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
 
     if (!locals.authenticated) {
         authLogger.debug('משתמש לא מחובר, מחזיר דף התחברות');
-        return { messages: [], authenticated: false };
+        return { grouped: {}, phoneNumbers: [], authenticated: false };
     }
 
     try {
-        const messages = await refreshMessages();
-        return { messages, authenticated: true, phoneNumber: getPhoneNumber() };
+        const [messages, phoneNumbers] = await Promise.all([
+            refreshMessages(),
+            getAvailablePhoneNumbers()
+        ]);
+        const grouped = groupMessagesByPhone(messages, phoneNumbers);
+        return { grouped, phoneNumbers, authenticated: true, phoneNumber: getPhoneNumber() };
     } catch (error) {
         apiLogger.error({ error: error instanceof Error ? error.message : 'unknown error' }, 'שגיאה בטעינת הודעות');
-        return { messages: [], authenticated: false, phoneNumber: getPhoneNumber() };
+        return { grouped: {}, phoneNumbers: [], authenticated: false, phoneNumber: getPhoneNumber() };
     }
 };
 
@@ -49,7 +53,9 @@ export const actions: Actions = {
             cookies.set('session', result.sessionId!, cookieOpts);
 
             if (!wantsJson(request)) throw redirect(303, '/');
-            return { success: true, messages: result.messages, authenticated: true };
+            const phoneNumbers = await getAvailablePhoneNumbers();
+            const grouped = groupMessagesByPhone(result.messages ?? [], phoneNumbers);
+            return { success: true, grouped, phoneNumbers, authenticated: true };
         } catch (error) {
             if (error instanceof Response || (error as any)?.status === 303) throw error;
             authLogger.error({ error: error instanceof Error ? error.message : 'unknown error' }, 'שגיאה בהתחברות');
@@ -83,9 +89,13 @@ export const actions: Actions = {
         }
 
         try {
-            const messages = await refreshMessages();
+            const [messages, phoneNumbers] = await Promise.all([
+                refreshMessages(),
+                getAvailablePhoneNumbers()
+            ]);
+            const grouped = groupMessagesByPhone(messages, phoneNumbers);
             if (!wantsJson(request)) throw redirect(303, '/');
-            return { success: true, messages };
+            return { success: true, grouped, phoneNumbers };
         } catch (error) {
             apiLogger.error({ error: error instanceof Error ? error.message : 'unknown error' }, 'שגיאה ברענון הודעות');
             cookies.delete('session', cookieOpts);

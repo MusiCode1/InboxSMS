@@ -1,5 +1,63 @@
 # InboxSMS - יומן פיתוח
 
+## 2026-03-14 01:00
+
+### אינטגרציית Zadarma API, אימות webhook, ותצוגה לפי מספרי טלפון
+
+חיבור ל-API של זדרמה עם חתימת HMAC-SHA1, אימות חתימת webhook על הודעות SMS נכנסות, נרמול מספרי טלפון (972→0), וחלוקת ממשק ההודעות לסקשנים מתקפלים לפי מספר טלפון יעד.
+
+#### מה בוצע?
+
+**1. Zadarma API client (`src/lib/server/providers/zadarma.ts`)**
+
+- `zadarmaApiRequest()` - קריאת API עם חתימת HMAC-SHA1 זהה ל-SDK הרשמי
+- `fetchDirectNumbers()` - שליפת מספרי טלפון זמינים מזדרמה
+- אלגוריתם חתימה: `method + URLSearchParams(sorted params) + md5(params)` → `hmac_sha1(secret) → hex → base64`
+- `format=json` מתווסף אוטומטית לפרמטרים (כמו ב-SDK)
+
+**2. אימות חתימת webhook**
+
+- `verifySignature()` - אימות HMAC-SHA1 על שדה `result` מול header `Signature`
+- אלגוריתם: `hmac_sha1(secret, result_json) → hex → base64`
+- בנוסף לבדיקת IP קיימת (`185.45.152.40-43`)
+
+**3. נרמול מספרי טלפון (`src/lib/utils/phone.ts`)**
+
+- `formatPhone()` - המרת `+972`/`972` ל-`0` לתצוגה
+- שימוש ב-`Message.svelte` (source + destination) וב-`sms-service.ts` (קיבוץ)
+
+**4. תצוגת סקשנים לפי מספר טלפון**
+
+- `MessageList.svelte` - סקשנים מתקפלים עם `$state` + Svelte `transition:slide`
+- כל סקשן מציג מספר טלפון, מספר הודעות (badge), וכפתור פתיחה/סגירה
+- `sms-service.ts` - `getAvailablePhoneNumbers()` (ימות + זדרמה), `groupMessagesByPhone()` מקבץ לפי destination
+- קיבוץ בצד שרת: `+page.server.ts` מחזיר `Record<string, Message[]>` במקום מערך שטוח
+
+**5. עדכון מבנה נתונים**
+
+- `App.PageData` - `grouped` + `phoneNumbers` במקום `messages`
+- `forms.ts` - `RefreshResponse` ו-`LoginResponse` מעודכנים לפורמט חדש
+- `+page.ts`, `+page.svelte`, `LoginForm.svelte` - מעודכנים בהתאם
+
+**6. תשתית**
+
+- `wrangler.jsonc` - הוספת `nodejs_compat` compatibility flag לתמיכה ב-`node:crypto` ב-Cloudflare Workers
+
+#### החלטות ארכיטקטורה
+
+- **hex→base64 לחתימת API**: ב-SDK הרשמי (Python + TypeScript), ה-HMAC עובר `.digest('hex')` ואז base64 על ה-hex string (לא raw bytes). אותו אלגוריתם עובד גם ל-webhook signatures על SMS
+- **קיבוץ בצד שרת**: המשתמש בחר קיבוץ בצד שרת כדי להחזיר מבנה מוכן. מאפשר הכללת מספרים ללא הודעות (מערך ריק)
+- **`$state` + `transition:slide`**: נבחר על פני `<details>` HTML לשליטה מלאה ואנימציה חלקה
+- **`URLSearchParams` לבניית query**: זהה ל-SDK הרשמי, כולל `replace(/%20/g, '+')` לתאימות
+
+#### מעקפים ופתרונות
+
+- **`format=json` נדרש בחתימה**: ה-SDK מוסיף אוטומטית `format=json` לפרמטרים לפני החתימה. בלעדיו החתימה לא תואמת - גם עם credentials נכונים
+- **Credentials rotation בזדרמה**: במהלך הפיתוח גילינו שזדרמה מבצעת rotation ל-API key/secret. צריך לרענן מדף ה-API בדשבורד כשמקבלים 401
+- **`nodejs_compat` ב-Cloudflare**: `node:crypto` לא זמין ב-Workers ללא הדגל הזה. נדרש עבור HMAC-SHA1 ו-MD5
+
+---
+
 ## 2026-03-13 22:10
 
 ### Cloudflare D1, מערכת פרוביידרים מודולרית, ו-Zadarma webhook

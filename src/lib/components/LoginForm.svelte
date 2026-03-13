@@ -3,9 +3,9 @@
     import type { LoginResponse } from '$lib/utils/forms';
     import { enhance as enhanceForms } from '$app/forms';
     import type { ActionResult, SubmitFunction } from '@sveltejs/kit';
-    
+
     let { onLoginSuccess } = $props<{
-        onLoginSuccess: (messages: Message[]) => void;
+        onLoginSuccess: (grouped: Record<string, Message[]>, phoneNumbers: string[]) => void;
     }>();
     
     let error = $state('');
@@ -23,7 +23,7 @@
                 if (result.type === 'success') {
                     const data = result.data as LoginResponse;
                     if (data?.success) {
-                        onLoginSuccess(data.messages || []);
+                        onLoginSuccess(data.grouped || {}, data.phoneNumbers || []);
                         isSubmitting = false;
                         await update({ reset: false });
                         return;

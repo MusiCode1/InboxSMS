@@ -3,6 +3,8 @@ import { createSession, deleteSession } from './session';
 import { apiLogger, authLogger } from './logger';
 import { getDB } from './db';
 import { getProviders } from './providers';
+import { fetchDirectNumbers } from './providers/zadarma';
+import { formatPhone } from '$lib/utils/phone';
 import type { Message } from '$lib/types';
 
 export interface AuthResult {
@@ -61,4 +63,42 @@ export async function refreshMessages(): Promise<Message[]> {
 
 export function getPhoneNumber(): string | undefined {
     return env.API_USERNAME;
+}
+
+export async function getAvailablePhoneNumbers(): Promise<string[]> {
+    const phones: string[] = [];
+
+    // מספר ימות
+    const yemotPhone = env.API_USERNAME;
+    if (yemotPhone) phones.push(formatPhone(yemotPhone));
+
+    // מספרי זדרמה
+    const zadarmaNumbers = await fetchDirectNumbers();
+    for (const num of zadarmaNumbers) {
+        const formatted = formatPhone(num);
+        if (!phones.includes(formatted)) phones.push(formatted);
+    }
+
+    return phones;
+}
+
+export function groupMessagesByPhone(
+    messages: Message[],
+    phoneNumbers: string[]
+): Record<string, Message[]> {
+    const grouped: Record<string, Message[]> = {};
+
+    // אתחול כל המספרים הידועים עם מערך ריק
+    for (const phone of phoneNumbers) {
+        grouped[phone] = [];
+    }
+
+    // קיבוץ הודעות לפי destination מנורמל
+    for (const msg of messages) {
+        const dest = formatPhone(msg.destination);
+        if (!grouped[dest]) grouped[dest] = [];
+        grouped[dest].push(msg);
+    }
+
+    return grouped;
 }

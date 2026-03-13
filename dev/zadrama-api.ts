@@ -1,25 +1,29 @@
 import 'dotenv/config';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
+
+/*
+
+    sources:
+      - https://zadarma.com/en/support/api/#intro
+      - https://github.com/zadarma/user-api-typescript
+      - https://github.com/zadarma/user-api-py-v1/blob/master/zadarma/api.py
+*/
 
 const zadarmaBaseUrl = 'https://api.zadarma.com/v1';
-const zadarmaKey = process.env.ZADARMA_KEY;
-const zadarmaSecret = process.env.ZADARMA_SECRET;
+const zadarmaKey = process.env.ZADARMA_KEY?.trim();
+const zadarmaSecret = process.env.ZADARMA_SECRET?.trim();
 
-async function hmacSha1Base64(data: string, secret: string): Promise<string> {
-    const encoder = new TextEncoder();
-    const key = await crypto.subtle.importKey(
-        'raw',
-        encoder.encode(secret),
-        { name: 'HMAC', hash: 'SHA-1' },
-        false,
-        ['sign']
-    );
-    const sig = await crypto.subtle.sign('HMAC', key, encoder.encode(data));
-    return btoa(String.fromCharCode(...new Uint8Array(sig)));
+function signRequest(data: string, secret: string): string {
+    const hex = createHmac('sha1', secret).update(data).digest('hex');
+    return Buffer.from(hex).toString('base64');
 }
 
 function md5(data: string): string {
     return createHash('md5').update(data).digest('hex');
+}
+
+function httpBuildQuery(params: Record<string, string>): string {
+    return new URLSearchParams(params).toString().replace(/%20/g, '+');
 }
 
 async function zadarmaRequest(method: string, params: Record<string, string> = {}) {
@@ -27,20 +31,20 @@ async function zadarmaRequest(method: string, params: Record<string, string> = {
         throw new Error('ZADARMA_KEY and ZADARMA_SECRET must be set');
     }
 
-    // 1. מיון פרמטרים לפי שם
-    const sortedKeys = Object.keys(params).sort();
-    const paramsStr = sortedKeys
-        .map((k) => `${encodeURIComponent(k)}=${encodeURIComponent(params[k])}`)
-        .join('&');
+    params.format = 'json';
 
-    // 2. חתימה: HMAC-SHA1(method + paramsStr + md5(paramsStr), secret) -> base64
-    const paramsHash = md5(paramsStr);
-    const signData = method + paramsStr + paramsHash;
-    const signature = await hmacSha1Base64(signData, zadarmaSecret);
+    // API דורש שהפרמטרים יהיו מסודרים לפי סדר אלפביתי לפני החתימה
+    const sortedParams = Object.keys(params).sort().reduce((obj, key) => {
+        obj[key] = params[key];
+        return obj;
+    }, {} as Record<string, string>);
 
-    const url = paramsStr
-        ? `${zadarmaBaseUrl}${method}?${paramsStr}`
-        : `${zadarmaBaseUrl}${method}`;
+    const paramsString = httpBuildQuery(sortedParams);
+    const md5Params = md5(paramsString);
+    const signatureString = method + paramsString + md5Params;
+    const signature = signRequest(signatureString, zadarmaSecret);
+
+    const url = `${zadarmaBaseUrl}${method}?${paramsString}`;
 
     const response = await fetch(url, {
         method: 'GET',
@@ -50,23 +54,15 @@ async function zadarmaRequest(method: string, params: Record<string, string> = {
     });
 
     if (!response.ok) {
-        throw new Error(`Zadarma API error: ${response.status} ${response.statusText}`);
+        const body = await response.text();
+        throw new Error(`Zadarma API error: ${response.status} ${body}`);
     }
     return response.json();
 }
 
-async function fetchZadarmaDirectNumbers() {
-    try {
-        debugger;
-        const data = await zadarmaRequest('/v1/direct_numbers/');
-        console.log('Zadarma Direct Numbers:', JSON.stringify(data, null, 2));
-    } catch (error) {
-        console.error('Error fetching Zadarma direct numbers:', {
-            error,
-            name: error instanceof Error ? error.name : 'unknown',
-            message: error instanceof Error ? error.message : 'unknown error'
-        });
-    }
+async function main() {
+    const data = await zadarmaRequest('/direct_numbers/');
+    console.log('Zadarma Direct Numbers:', JSON.stringify(data, null, 2));
 }
 
-fetchZadarmaDirectNumbers();
+main();
