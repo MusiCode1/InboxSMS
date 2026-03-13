@@ -1,17 +1,25 @@
 import { env } from '$env/dynamic/private';
-import type { LoginResponse, MessagesResponse, Message } from '$lib/types';
-import { apiLogger } from './logger';
+import type { Message } from '$lib/types';
+import type { SmsProvider } from './types';
+import { apiLogger } from '../logger';
 
 interface ApiResponse {
     responseStatus: string;
     message?: string;
 }
 
-// אובייקט לטיפול בקריאות API
+interface LoginResponse extends ApiResponse {
+    token?: string;
+}
+
+interface MessagesResponse extends ApiResponse {
+    rows?: Message[];
+}
+
 const apiClient = {
-    url: env.API_URL || 'https://www.call2all.co.il/ym/api/',
-    username: env.API_USERNAME,
-    password: env.API_PASSWORD,
+    get url() { return env.API_URL || 'https://www.call2all.co.il/ym/api/'; },
+    get username() { return env.API_USERNAME; },
+    get password() { return env.API_PASSWORD; },
 
     async call<T extends ApiResponse, R>(
         endpoint: string,
@@ -22,9 +30,7 @@ const apiClient = {
         apiLogger.debug(`שליחת בקשת ${logPrefix}`);
         const response = await fetch(`${this.url}${endpoint}`, {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-            },
+            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(body)
         });
 
@@ -49,15 +55,11 @@ const apiClient = {
         }
     },
 
-    // גיבוי: התחברות עם שם משתמש וסיסמה
     async login(): Promise<string> {
         apiLogger.warn('ניסיון התחברות עם שם משתמש וסיסמה (גיבוי)', { username: this.username });
         return this.call<LoginResponse, string>(
             'Login',
-            {
-                username: this.username,
-                password: this.password
-            },
+            { username: this.username, password: this.password },
             'התחברות',
             (data) => {
                 if (data.token) {
@@ -73,10 +75,7 @@ const apiClient = {
     async getMessages(token: string): Promise<Message[]> {
         return this.call<MessagesResponse, Message[]>(
             'GetIncomingSms',
-            {
-                token,
-                limit: 100
-            },
+            { token, limit: 100 },
             'קבלת הודעות',
             (data) => {
                 if (Array.isArray(data.rows)) {
@@ -89,13 +88,7 @@ const apiClient = {
     }
 };
 
-/**
- * מחזיר טוקן API.
- * ראשי: YEMOT_API_KEY מה-env (מפתח קבוע).
- * גיבוי: התחברות עם username/password.
- */
-export async function getApiToken(): Promise<string> {
-    apiLogger.debug('env:', { env })
+async function getApiToken(): Promise<string> {
     const apiKey = env.YEMOT_API_KEY;
     if (apiKey) {
         apiLogger.debug('שימוש ב-API key קבוע');
@@ -106,10 +99,14 @@ export async function getApiToken(): Promise<string> {
     return apiClient.login();
 }
 
-/**
- * שליפת הודעות מה-API (כולל קבלת טוקן).
- */
-export async function fetchMessages(): Promise<Message[]> {
-    const token = await getApiToken();
-    return apiClient.getMessages(token);
+export class YemotProvider implements SmsProvider {
+    readonly name = 'yemot';
+
+    async fetchMessages(): Promise<Message[]> {
+        apiLogger.debug('Yemot: שליפת הודעות');
+        const token = await getApiToken();
+        const messages = await apiClient.getMessages(token);
+        apiLogger.debug({ count: messages.length }, 'Yemot: התקבלו הודעות');
+        return messages;
+    }
 }

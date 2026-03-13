@@ -5,14 +5,9 @@ export interface Message {
     receive_date: string;
 }
 
-export interface LoginResponse {
-    responseStatus: string;
-    token?: string;
-    message?: string;
+export interface StoredMessage extends Message {
+    id: number;
+    provider: string;
+    created_at: string;
 }
 
-export interface MessagesResponse {
-    responseStatus: string;
-    rows?: Message[];
-    message?: string;
-}

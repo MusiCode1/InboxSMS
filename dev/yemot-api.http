@@ -1,0 +1,29 @@
+
+@key = {{$dotenv YEMOT_API_KEY}}
+@API_USERNAME = {{$dotenv API_USERNAME}}
+@API_PASSWORD = {{$dotenv API_PASSWORD}}
+
+POST https://www.call2all.co.il/ym/api/GetSmsIncoming
+Content-Type: application/json
+
+{
+    "token": "{{key}}",
+    "limit": 100
+}
+
+###
+
+GET https://www.call2all.co.il/ym/api/GetIncomingSms?token=sEmCNae9yiY8EwHq&limit=3000
+
+###
+GET https://www.call2all.co.il/ym/api/GetIncomingSms?token={{key}}&limit=3000
+###
+
+GET https://www.call2all.co.il/ym/api/login?username={{API_USERNAME}}&password={{API_PASSWORD}}
+###
+GET https://www.call2all.co.il/ym/api/isPass?token=WU1BUElL.apik_l_zVaatpXW3jTQ_t9uHSaA.lNlxG5yPtCeiu1Ymgequ2ygCrpMGZAlDD4GpYgEMMTo
+###
+GET https://www.call2all.co.il/ym/api/GetSession?token=wyjAcHrLikvv8ZYa
+###
+GET https://www.call2all.co.il/ym/api/Login?username=0515131038&password=51214
+    

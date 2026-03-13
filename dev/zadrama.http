@@ -1,0 +1,3 @@
+@url = https://api.zadarma.com/v1/
+
+GET {{url}}/v1/direct_numbers/

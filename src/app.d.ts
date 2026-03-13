@@ -13,6 +13,7 @@ declare global {
 		interface Platform {
 			env?: {
 				SMS_INBOX?: KVNamespace;
+				SMS_DB?: D1Database;
 			};
 		}
 	}

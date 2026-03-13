@@ -13,8 +13,7 @@ const config = {
 		// See https://svelte.dev/docs/kit/adapters for more information about adapters.
 		adapter: adapter(),
 		csrf: {
-			checkOrigin: process.env.NODE_ENV === 'production',
-			
+			checkOrigin: false
 		}
 	},
 

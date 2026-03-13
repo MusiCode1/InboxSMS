@@ -18,12 +18,6 @@ function isVercel(): boolean {
 export async function initKV(platform?: App.Platform): Promise<void> {
     if (store) return;
 
-    if (dev) {
-        redisLogger.debug('KV: שימוש ב-MockKV (סביבת פיתוח)');
-        store = new MockKV();
-        return;
-    }
-
     if (isCloudflare(platform)) {
         redisLogger.debug('KV: שימוש ב-Cloudflare KV');
         const { CloudflareKV } = await import('./cloudflare');
@@ -35,6 +29,12 @@ export async function initKV(platform?: App.Platform): Promise<void> {
         redisLogger.debug('KV: שימוש ב-Upstash Redis (Vercel)');
         const { RedisKV } = await import('./redis');
         store = new RedisKV();
+        return;
+    }
+
+    if (dev) {
+        redisLogger.debug('KV: שימוש ב-MockKV (סביבת פיתוח)');
+        store = new MockKV();
         return;
     }
 

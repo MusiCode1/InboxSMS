@@ -1,7 +1,8 @@
 import { env } from '$env/dynamic/private';
-import { fetchMessages } from './api';
 import { createSession, deleteSession } from './session';
 import { apiLogger, authLogger } from './logger';
+import { getDB } from './db';
+import { getProviders } from './providers';
 import type { Message } from '$lib/types';
 
 export interface AuthResult {
@@ -23,8 +24,7 @@ export async function authenticateClient(
     authLogger.info({ username }, 'פרטי התחברות תקינים, יוצר סשן');
     const sessionId = await createSession(username);
 
-    apiLogger.debug('מתחבר ל-API לאחר התחברות משתמש');
-    const messages = await fetchMessages();
+    const messages = await refreshMessages();
     authLogger.info({ username }, 'התחברות הושלמה בהצלחה');
 
     return { success: true, sessionId, messages };
@@ -37,10 +37,26 @@ export async function logoutClient(sessionId: string): Promise<void> {
 }
 
 export async function refreshMessages(): Promise<Message[]> {
-    apiLogger.debug('מתחבר ל-API לקבלת הודעות');
-    const messages = await fetchMessages();
-    apiLogger.debug({ count: messages.length }, 'התקבלו הודעות');
-    return messages;
+    const db = getDB();
+    const providers = getProviders();
+
+    // שליפה מכל הפרוביידרים ושמירה ל-D1
+    for (const provider of providers) {
+        try {
+            const messages = await provider.fetchMessages();
+            if (messages.length > 0) {
+                const inserted = await db.insertMessages(messages, provider.name);
+                apiLogger.debug({ provider: provider.name, fetched: messages.length, inserted }, 'סנכרון הודעות');
+            }
+        } catch (error) {
+            apiLogger.error({ provider: provider.name, error: error instanceof Error ? error.message : 'unknown' }, 'שגיאה בשליפת הודעות מפרוביידר');
+        }
+    }
+
+    // קריאה מ-D1
+    const allMessages = await db.getAllMessages();
+    apiLogger.debug({ count: allMessages.length }, 'התקבלו הודעות מ-D1');
+    return allMessages;
 }
 
 export function getPhoneNumber(): string | undefined {

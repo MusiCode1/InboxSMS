@@ -10,7 +10,9 @@
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
     "format": "prettier --write .",
-    "lint": "prettier --check . && eslint ."
+    "lint": "prettier --check . && eslint .",
+    "deploy:cloudflare": "vite build && wrangler pages deploy",
+    "deploy:cloudflare-secrets": "wrangler pages secret bulk .env"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260312.1",
@@ -45,6 +47,8 @@
     "@types/uuid": "^10.0.0",
     "@upstash/redis": "^1.37.0",
     "@vercel/kv": "^3.0.0",
+    "baseline-browser-mapping": "^2.10.7",
+    "caniuse-lite": "^1.0.30001778",
     "ioredis-mock": "^8.9.0",
     "pino": "^9.6.0",
     "pino-pretty": "^13.0.0",

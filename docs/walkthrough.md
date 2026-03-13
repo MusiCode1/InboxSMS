@@ -1,5 +1,59 @@
 # InboxSMS - יומן פיתוח
 
+## 2026-03-13 22:10
+
+### Cloudflare D1, מערכת פרוביידרים מודולרית, ו-Zadarma webhook
+
+הוספת שכבת אחסון הודעות ב-Cloudflare D1, מערכת פרוביידרים מודולרית (ימות + זדרמה), ו-endpoint לקבלת SMS בזמן אמת מזדרמה דרך webhook.
+
+#### מה בוצע?
+
+**1. Cloudflare D1 Database (`src/lib/server/db/`)**
+
+- `types.ts` - ממשק `MessageStore` עם `getAllMessages`, `insertMessage`, `insertMessages`
+- `d1.ts` - מימוש `D1MessageStore` עם `INSERT OR IGNORE` ו-`db.batch()` ל-dedup אוטומטי
+- `mock.ts` - מימוש `MockDB` בזיכרון לפיתוח מקומי
+- `index.ts` - factory עם `initDB(platform?)` / `getDB()`, זיהוי סביבה אוטומטי
+- `migrations/0001_create_messages.sql` - טבלת messages עם אינדקס על receive_date ו-UNIQUE constraint
+
+**2. מערכת פרוביידרים (`src/lib/server/providers/`)**
+
+- `types.ts` - ממשקים `SmsProvider` (שליפה) ו-`WebhookProvider` (שליפה + webhook)
+- `yemot.ts` - פרוביידר ימות, שולף הודעות מ-API
+- `zadarma.ts` - פרוביידר זדרמה, מקבל webhook עם אימות IP + פרסור result JSON
+- `index.ts` - factory עם `getProviders()` ו-`getWebhookProvider(name)`
+
+**3. Webhook route (`src/routes/api/webhook/[provider]/+server.ts`)**
+
+- route דינמי לפי שם פרוביידר
+- תמיכה ב-GET (zd_echo) ו-POST (קבלת הודעות)
+- אימות → פרסור → שמירה ב-D1
+
+**4. תשתית ואבטחה**
+
+- `hooks.server.ts` - דילוג על CSRF ובדיקת סשן לנתיבי webhook + בדיקת CSRF ידנית לשאר הנתיבים
+- `svelte.config.js` - כיבוי `checkOrigin` הגלובלי (CSRF ידני ב-hooks)
+- `wrangler.jsonc` - הוספת D1 binding `SMS_DB`
+- `app.d.ts` - הוספת `SMS_DB` ל-Platform.env
+- `kv/index.ts` - תיקון סדר בדיקות (Cloudflare קודם ל-dev) למניעת MockKV בפרודקשן
+
+**5. עדכון sms-service ו-types**
+
+- `sms-service.ts` - שימוש בפרוביידרים + upsert ל-D1 + קריאה מ-D1
+- `types.ts` - הוספת `StoredMessage` עם `id`, `provider`, `created_at`
+- מחיקת `api.ts` (הפונקציונליות עברה ל-providers/yemot.ts)
+
+#### החלטות ארכיטקטורה
+
+- **IP-only verification לזדרמה**: ניסינו לממש HMAC-SHA1 signature verification, אך החתימה לא תאמה (לא hex→base64, לא raw→base64, לא עם key ולא עם secret). אין תיעוד רשמי על SMS webhook signatures. החלטנו לעבוד עם IP whitelist בלבד (`185.45.152.40-43`)
+- **CSRF ידני ב-hooks**: SvelteKit לא תומך ב-checkOrigin per-route. כיבינו את ה-CSRF הגלובלי והוספנו בדיקת origin ידנית ב-hooks שמדלגת על webhook routes
+- **סדר בדיקות ב-KV/DB init**: Cloudflare bindings נבדקים לפני `dev` flag, כי בפרודקשן של Cloudflare Pages הדגל `dev` יכול להיות true ולגרום לשימוש ב-Mock
+
+#### מעקפים ופתרונות
+
+- **`result` כ-JSON string**: זדרמה שולחת את נתוני ה-SMS בתוך שדה `result` כ-JSON string (לא כשדות נפרדים ב-formData). פרסור דורש `JSON.parse` על השדה הזה
+- **`X-Forwarded-For` לאימות IP**: מאחורי Cloudflare proxy, ה-IP המקורי מגיע ב-header ולא כ-clientIP ישירות
+
 ## 2026-03-13 20:30
 
 ### שכתוב שכבת API, הפרדת לוגיקה עסקית, ועדכון מודל ההודעות

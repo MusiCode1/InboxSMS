@@ -8,5 +8,12 @@
 			"binding": "SMS_INBOX",
 			"id": "53072c04b90a4cc2ae10c31b2d6c8f4e"
 		}
+	],
+	"d1_databases": [
+		{
+			"binding": "SMS_DB",
+			"database_name": "sms-inbox-db",
+			"database_id": "70d22052-5cff-482d-8d61-c838d8099dc0"
+		}
 	]
 }
