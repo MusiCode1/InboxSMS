@@ -1,5 +1,43 @@
 # InboxSMS - יומן פיתוח
 
+## 2026-08-21 00:43
+
+### סלייס `m2m-api-on-d1` — Commit 1: עזרות טהורות (TDD)
+
+מודולי `pure` חדשים (`throttle.ts`, `apiKey.ts`) נכתבו לפי TDD — הטסטים (`throttle.test.ts`,
+`apiKey.test.ts`) נכתבו קודם ואומתו כ-RED (`ERR_MODULE_NOT_FOUND` על מודול שלא קיים), ואז
+נכתב המימוש עד ל-GREEN. `phone.ts`/`phone.test.ts`/`datetime.ts`/`datetime.test.ts`
+נגזרו כלשונם מ-`6f64dc3` (ענף `slice/inboxsms-m2m-api`, מקומי). `apiKeyAuth.ts` ו-`queryParams.ts`
+נגזרו/הותאמו לפי הבריף (`apiKeyAuth.ts` עוטף את `checkApiKey` מ-`pure/apiKey.ts`).
+
+`src/lib/utils/phone.ts` — **הערה בלבד**, גוף הפונקציה זהה בית-בית (אומת ב-`git diff`: רק
+שורות `+` בבלוק ההערה, שורת ה-`return` ללא שינוי). נוסף `phone.test.ts` כטסט-פינים שמקבע
+4 מחלקות קלט כולל `'Bit4U'` (sender-ID אלפאנומרי).
+
+#### Verification
+
+```
+$ npm run test:unit
+# tests 57
+# suites 15
+# pass 57
+# fail 0
+
+$ TZ=UTC npm run test:unit
+# tests 57
+# suites 15
+# pass 57
+# fail 0
+
+$ npm run check
+svelte-check found 0 errors and 0 warnings
+```
+
+`npm run lint` מציג אזהרות prettier על 44 קבצים — **אומת שכולן קיימות כבר על ה-base**
+(`integration/run-m2m-api-on-d1`, נבדק ב-`git show base:<file> | prettier --check --stdin-filepath`
+על מדגם כולל `hooks.server.ts`, `sms-service.ts`, `package.json`, `README.md`). כל הקבצים
+החדשים/שהשתנו ב-commit הזה עוברים `prettier --check` ו-`eslint` ללא אזהרות.
+
 ## 2026-08-20 17:45
 
 ### סלייס `d1-migration-dedup` — Commit 4 + סיכום DoD מלא
