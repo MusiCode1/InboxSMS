@@ -66,6 +66,9 @@ jt() { local t="$1"; shift; curl -s -m 30 "$@" | python3 -c 'import sys,json;t=s
 # jf: שדה ברמה העליונה של התשובה
 jf() { local f="$1"; shift; curl -s -m 30 "$@" | python3 -c 'import sys,json;v=json.load(sys.stdin).get(sys.argv[1]);print("" if v is None else v)' "$f" 2>/dev/null || echo ERR; }
 
+# jkey: האם השדה קיים ברמה העליונה (בניגוד ל-jf, מבדיל בין "חסר" ל-"קיים וריק/אפס")
+jkey() { local f="$1"; shift; curl -s -m 30 "$@" | python3 -c 'import sys,json;print("yes" if sys.argv[1] in json.load(sys.stdin) else "no")' "$f" 2>/dev/null || echo ERR; }
+
 d1() { npx wrangler d1 execute sms-inbox-db --local --command="$1" >/dev/null 2>&1; }
 
 # --- בדיקות-סביבה מוקדמות (כל כישלון כאן = ERROR, לא FAIL) ---
@@ -150,10 +153,17 @@ F3=$(jf fetchedAt "${A[@]}" "$BASE/api/messages?limit=1")
 chk "אחרי פקיעת החנק — מושכת שוב" "$S3" True
 chk "fetchedAt התקדם"            "$([ -n "$F3" ] && [ "$F3" != "$F1" ] && [ "$F3" != ERR ] && echo yes || echo no)" yes
 
-echo "--- 6. /api/sync — מה שה-cron יקרא אליו ---"
-chk "POST בלי מפתח → 401"       "$(code -X POST "$BASE/api/sync")" 401
-chk "POST עם מפתח → 200"        "$(code -X POST "${A[@]}" "$BASE/api/sync")" 200
-chk "מתעלם מהחנק — שתי קריאות רצופות" "$(code -X POST "${A[@]}" "$BASE/api/sync")" 200
-chk "מחזיר inserted"            "$(curl -s -m 20 -X POST "${A[@]}" "$BASE/api/sync" | python3 -c 'import sys,json;print("yes" if "inserted" in json.load(sys.stdin) else "no")' 2>/dev/null || echo ERR)" yes
+echo "--- 7. /api/sync — מה שה-cron יקרא אליו ---"
+# הסעיף הזה רץ אחרון במכוון: POST /api/sync כותב את חותמת הסנכרון, ולכן הרצתו
+# לפני סעיף 6 הייתה מרעילה את מדידת החנק.
+chk "POST בלי מפתח → 401"        "$(code -X POST "$BASE/api/sync")" 401
+chk "POST עם מפתח → 200"         "$(code -X POST "${A[@]}" "$BASE/api/sync")" 200
+chk "מחזיר inserted"             "$(jkey inserted -X POST "${A[@]}" "$BASE/api/sync")" yes
+# 🔴 "מתעלם מהחנק" חייב להימדד בראיה שמבדילה משיכה-אמיתית מחנק. קוד 200 לבדו
+# אינו כזה: מימוש שנחנק ומחזיר {synced:false} יחזיר 200 גם הוא, והשורה לא תוכל
+# להיכשל. שתי קריאות POST רצופות חייבות לשאת שתי חותמות שונות.
+Y1=$(jf fetchedAt -X POST "${A[@]}" "$BASE/api/sync")
+Y2=$(jf fetchedAt -X POST "${A[@]}" "$BASE/api/sync")
+chk "מתעלם מהחנק — fetchedAt מתקדם" "$([ -n "$Y1" ] && [ "$Y1" != ERR ] && [ "$Y1" != "$Y2" ] && echo yes || echo no)" yes
 
 [ $FAIL -eq 0 ] && { echo "GATE: PASS"; exit 0; } || { echo "GATE: FAIL"; exit 1; }

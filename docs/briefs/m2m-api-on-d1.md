@@ -1,10 +1,10 @@
 # ‏סלייס `m2m-api-on-d1` — ‏בריף
 
-> **‏תאריך**: 2026-08-20 · **‏גרסה**: r3
+> **‏תאריך**: 2026-08-20 · **‏גרסה**: r4
 > **‏סוג מסמך**: ‏בריף ביצועי לסלייס
 > **‏אימות אביגיל**: r1 🟡 (10 ‏ממצאים, 1 🔴) · r2 🟡 (10 ‏ממצאים, **‏אפס 🔴**) → ‏כולם הוטמעו ב-r3.
 > ‏דוחות: `.../reports/InboxSMS/m2m-api-on-d1-avigail{,-r2}.md`. **Dispatch ‏מותר רק ב-verdict `READY`.**
-> **Complexity**: 6/10 (verifier: light — `calev`)
+> **Complexity**: 7/10 (verifier: light — `calev`)
 > **‏תלויות (`depends_on`)**: `[]`
 > **Base**: **‏קצה** ‏הענף `integration/run-m2m-api-on-d1` — ‏השתמש בשם הענף, ‏לא ב-hash.
 > ‏(‏הבריף ‏והשער ‏המוקשח ‏מקומטים בו; ‏ה-hash ‏זז בכל תיקון-בריף.)
@@ -39,6 +39,23 @@
 | 🟡 5 — §9 ‏ש"פ 2 ‏טען ‏"‏אין ‏נתיב ‏שבו ‏השוואה ‏נוגעת ‏ב-`utils/`"‏ — `sms-service.ts:98` ‏עושה ‏בדיוק ‏זאת | ‏הטענה ‏תוקנה ‏ל**‏אבחנה ‏האמיתית**: ‏סימטרי (‏אותו ‏מנרמל ‏בשני ‏הצדדים) ‏מותר; ‏שאילתה-מול-מאוחסן ‏אסור. ‏נוספה ‏הערת-‏**‏זוגיות** ‏ב-`groupMessagesByPhone` |
 | 🟡 6 — ‏ההערה ‏הנגררת `// ← ‏ללא ‏שינוי` ‏שוברת ‏את ‏"‏בית-בית"‏ ‏של DoD 17(‏ב) | ‏הוסרה ‏מבלוק ‏הקוד |
 | 🟢 7-10 | ‏מחרוזות ‏TAP ‏סומנו ‏כפלט **node 22** · `$PORT` ‏תוקן ל-**4213** · ‏סטיית M1 ‏מ-§8ב ‏**‏מוצהרת** · §6 ‏מוספר ‏מחדש |
+
+## ‏מה השתנה ב-r4 — **‏הרחבת scope: `POST /api/sync`**
+
+> ‏פקודת-המשימה ‏**‏עודכנה ‏אחרי** ‏שנכתב r3 (‏קומיט `23107e1`): ‏נוסף §8א0, ‏שקובע ‏ש-Cloudflare
+> Pages Functions ‏אינם ‏תומכים ‏ב-Cron Triggers ‏ושלימות ‏אין webhook ‏חינמי ⇒ ‏ה-cron ‏הוא
+> ‏סלייס ‏נפרד, ‏**‏והסלייס ‏הזה ‏מספק ‏את ‏האנדפוינט ‏שה-cron ‏יקרא ‏אליו**. r3 ‏לא ‏כיסה ‏אותו כלל.
+
+| # | ‏מה נוסף / ‏תוקן | ‏איפה |
+|---|---|---|
+| 1 | **`POST /api/sync`** — ‏אנדפוינט ‏שלישי. ‏מריץ ‏משיכה ‏מכל ‏הספקים, **‏מתעלם ‏מהחנק**, ‏ומחזיר `{ inserted, fetchedAt, errors }` | §2, §3, Commit 3 |
+| 2 | `pullProviders()` ‏מחזיר ‏עכשיו `{ inserted, errors }` ‏ולא `ProviderError[]` — ‏צריך ‏את ‏המניין ‏בשביל `inserted` | Commit 2 |
+| 3 | `syncNow()` ‏לצד `syncThrottled()` — ‏אותו ‏גוף, ‏בלי ‏קריאת-החנק | Commit 2 |
+| 4 | 🔴 **‏שורת-שער ‏שלא ‏יכלה ‏להיכשל ‏תוקנה.** ‏הגרסה ‏שנוספה ‏ב-`23107e1` ‏מדדה "‏מתעלם ‏מהחנק"‏ ‏ב-`200` ‏בלבד — ‏מימוש ‏שנחנק ‏ומחזיר `{synced:false}` ‏מחזיר 200 ‏גם ‏הוא ‏ועובר. ‏הוחלף ‏בהשוואת `fetchedAt` ‏בין ‏שתי ‏קריאות | §0.6, ‏עובדה 18 |
+| 5 | ‏שני ‏סעיפים ‏בשער ‏נשאו ‏את ‏המספר "6"‏ | ‏סעיף ‏ה-sync ‏הוא ‏**7** |
+| 6 | 🔴 **‏מדידת ה-CSRF ‏של `hooks.server.ts`** — POST ‏עם `Origin` ‏זר ‏מקבל **403 ‏לפני ‏הראוט**. ‏קריטי ‏לסלייס B | ‏עובדה 16, §9 ‏ש"פ 8 |
+| 7 | ‏מתכון ‏ההרמה ‏ב-§0 ‏החליף `sleep 10` ‏ב-**‏המתנה ‏פעילה** — ‏נמדד ‏שהשרת ‏עולה ‏ב-11.6 ‏שנ' ‏ו-`sleep` ‏קבוע ‏נותן `000` | ‏עובדה 19 |
+| 8 | ‏השער ‏גדל ‏מ-30 ‏ל-**34 ‏שורות**; ‏כל ‏המספרים ‏ב-DoD ‏עודכנו | §5 |
 
 ---
 
@@ -120,20 +137,29 @@ P=5273
 ss -ltnp | grep -q ":$P " && { echo "‏$P ‏תפוס — ‏עבור ל-5275/5276. ‏אל ‏תהרוג ‏תהליך ‏זר."; }
 eval "$(fnm env --shell bash)"; fnm use 22
 NODE_OPTIONS=--dns-result-order=ipv4first npx vite dev --port $P --strictPort > /tmp/vite-$P.log 2>&1 &
-sleep 10
+
+# 🔴 ‏המתנה **‏פעילה**, ‏לא `sleep` ‏קבוע — ‏עובדה 19: ‏השרת ‏הכריז ready ‏ב-11.585 ‏שנ',
+# ‏ו-`sleep 12` ‏עדיין ‏תפס ‏פורט ‏לא-קשור ⇒ ‏ארבע ‏מדידות ‏חזרו `000` ‏ונראו ‏ככשל ‏מוצר.
+for i in $(seq 1 40); do ss -ltnH "sport = :$P" | grep -q . && break; sleep 1; done
 # ‏ה-PID ‏שמחזיק ‏את ‏הפורט ‏באמת — ‏לא `$!`
 ss -ltnpH "sport = :$P" | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u > /tmp/vite-$P.pids
 cat /tmp/vite-$P.pids
-curl -s -o /dev/null -w 'root=%{http_code}\n' -m 20 "http://localhost:$P/"     # ‏דרוש 200
+until [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 "http://localhost:$P/")" = 200 ]; do sleep 1; done
+echo "root=200"
 
 # --- ‏כיבוי -------------------------------------------------------------
 xargs -r kill < /tmp/vite-$P.pids; sleep 3
-ss -ltnp | grep -q ":$P " && echo "‏עדיין ‏תפוס — ‏הרוג ‏את ‏שאר ‏ה-PIDs ‏שב-/tmp/vite-$P.pids" \
-                          || echo "‏פורט $P ‏שוחרר"
+ss -ltnH "sport = :$P" | grep -q . && echo "‏עדיין ‏תפוס — ‏הרוג ‏את ‏שאר ‏ה-PIDs ‏שב-/tmp/vite-$P.pids" \
+                                   || echo "‏פורט $P ‏שוחרר"
 ```
 
-**‏מדידת ‏מרדכי ‏על ‏המתכון ‏הזה** (‏על ‏ה-base): ‏הרמה → `pid 1431633` · `root=200` ·
-‏כיבוי → `‏פורט 5273 ‏שוחרר` · `ps` ‏אחרי ‏זה: ‏אין ‏תהליכי `vite` ‏שלי. **‏אפס ‏יתומים.**
+**‏מדידת ‏מרדכי ‏על ‏המתכון ‏הזה** (‏על ‏ה-base, ‏שלוש ‏הרמות ‏ושלושה ‏כיבויים): `pid 1449171` /
+`1453733` · `root=200` · ‏כיבוי → `‏פורט 5273 ‏שוחרר` ‏בכל ‏פעם. **‏אפס ‏יתומים.**
+
+> ⚠️ **‏אל ‏תאמת ‏"‏אפס ‏יתומים"‏ ‏ב-`pgrep -f 'vite dev --port 5273'`.** ‏נמדד: ‏הוא ‏מחזיר ‏התאמה
+> ‏גם ‏כשאין ‏שום ‏שרת — ‏כי ‏שורת-הפקודה ‏של ‏**‏המעטפת ‏שמריצה ‏את ‏ה-`pgrep` ‏עצמו** ‏מכילה ‏את
+> ‏התבנית. ‏אימות ‏אמיתי: `ss -ltnH "sport = :$P"` ‏ריק. ‏אני ‏נפלתי ‏בזה ‏והכרזתי ‏"‏יתומים!"‏
+> ‏על ‏פורט ‏שכבר ‏שוחרר.
 
 > ‏אם ‏פורט ‏תפוס ‏ע"י ‏תהליך ‏**‏שלא ‏אתה ‏השקת** — ‏אל ‏תהרוג. ‏עבור ‏ל-5275/5276
 > ‏ועדכן ‏גם ‏את `GATE_PORT` ‏בהתאם. ‏שרת ‏זר ‏שעונה ‏על ‏אותו ‏פורט ‏נותן ‏שער
@@ -179,7 +205,7 @@ ss -ltnp | grep -q ":$P " && echo "‏עדיין ‏תפוס — ‏הרוג ‏
 
 | # | ‏טענה | ‏הפקודה | ‏הפלט |
 |---|---|---|---|
-| 1 | ‏השער אדום על ה-base — **‏כל 30 ‏השורות** | `GATE_PORT=5273 ./dev/gate-m2m-api.sh` | ‏כל השורות `✗` ‏עם `404`/`ERR`/`no` · `GATE: FAIL` · exit 1 (‏הפלט המלא ב-§0.6) |
+| 1 | ‏השער אדום על ה-base — **‏כל 34 ‏השורות** | `GATE_PORT=5273 ./dev/gate-m2m-api.sh` | ‏כל השורות `✗` ‏עם `404`/`ERR`/`no` · `GATE: FAIL` · exit 1 (‏הפלט המלא ב-§0.6) |
 | 2 | 🔴 **Cloudflare KV ‏דוחה `expirationTtl < 60`** — ‏גם מקומית | (‏א) `npx wrangler kv key put --local --binding SMS_INBOX ttlprobe hello --ttl 5` · (‏ב) `miniflare` ‏ישירות: `kv.put('k','v',{expirationTtl:5})` ‏ואז `60` | (‏א) `KV PUT failed: 400 Invalid expiration_ttl of 5. Expiration TTL must be at least 60.` · (‏ב) `ttl=5 → THROW: KV PUT failed: 400 Invalid expiration_ttl of 5…` · `ttl=60 → OK` |
 | 3 | `vite dev` ‏בוחר **D1 ‏אמיתי ו-KV ‏אמיתי** (miniflare), ‏לא Mock | ‏הרצת `vite dev` ‏ו-`grep` ‏בלוג | `DB: שימוש ב-Cloudflare D1` · `KV: שימוש ב-Cloudflare KV` |
 | 4 | ‏זדרמה עונה, ‏ומחזירה **‏מספר אחד** | `buildSignedRequest('/v1/direct_numbers/')` ‏עם אישורי `.env` | `HTTP 200` · **‏סיכום ‏שחושב ‏בסקריפט-הבדיקה** (‏לא ‏גוף ‏גולמי): `{"status":"success","count":1,"numbers":["972559661922"]}`. **‏גוף ‏התשובה ‏האמיתי**: `{"status":…, "info":[{…, "number":"972559661922"}]}` — ‏אין ‏בו `count`/`numbers`; ‏הפרסר ‏קורא `data.info` ‏ו-`n.number` (`zadarma.ts:47-51`) |
@@ -193,6 +219,16 @@ ss -ltnp | grep -q ":$P " && echo "‏עדיין ‏תפוס — ‏הרוג ‏
 | 12 | ‏ב-`vite dev`, **`process.env` ‏גובר על `.env`** ⇒ knob ‏בהשקה עובד | ‏קריאת קוד: `kit/src/exports/vite/utils.js:60-68` → `loadEnv(mode, dir, '')`; `vite/dist/…:34926-34930` | `for (const key in process.env) { … env[key] = process.env[key]; }` — ‏אחרי טעינת הקובץ ⇒ ‏גובר |
 | 13 | `migrations apply` **‏אינו** ‏משחזר טבלה שנמחקה; `execute --file` ‏כן | ‏על עותק שבו `d1_migrations` ‏רשומה ‏אך הטבלה חסרה | `✅ No migrations to apply!` ‏ואז `no such table: messages: SQLITE_ERROR` · ‏ואז `execute --file` → exit 0 ‏והטבלה קיימת |
 | 14 | ‏ההזרעה דרך ה-webhook ‏החתום עובדת ‏ומגיעה ל-D1 | ‏השער (‏שורת ההזרעה) ‏ואז `SELECT destination, count(*) …` | `[{'destination': '972515131038', 'n': 1}, {'destination': '972559661922', 'n': 1}]` |
+
+**‏עובדות ‏שנוספו ‏ב-r4** — ‏כולן ‏הורצו ‏על ‏קצה ‏ענף-ההרצה (`23107e1`) ‏ע"י ‏מרדכי:
+
+| # | ‏טענה | ‏הפקודה | ‏הפלט |
+|---|---|---|---|
+| 15 | `insertMessages` ‏מחזיר ‏**‏מניין** ⇒ `inserted` ‏זמין ‏בלי ‏לשנות ‏את ‏ממשק ה-DB | ‏קריאת `src/lib/server/db/types.ts:6` | `insertMessages(messages: Message[], provider: string): Promise<number>;` |
+| 16 | 🔴 **`hooks.server.ts:19-24` ‏מחזיר 403 ‏לכל non-GET ‏עם `Origin` ‏זר — ‏לפני ‏הראוט ‏ולפני `assertApiKey`** | ‏ארבעה `curl` ‏ל-`/api/sync` ‏על ‏ה-base | `‏בלי Origin → 404` · `Origin: https://evil.example → ‏**403**` · `Origin: http://localhost:5273 → 404` · `GET ‏עם Origin ‏זר → 404` (CSRF ‏לא ‏חל ‏על GET) |
+| 17 | `getDB()`/`getKV()` ‏הם ‏getters ‏טהורים ‏מעל singleton — ‏קריאה ‏כפולה ‏אינה ‏עולה ‏דבר ‏ואינה ‏מייצרת ‏לוג ‏נוסף | ‏קריאת `db/index.ts:33-38`, `kv/index.ts:44-49` | `if (!store) throw …; return store;` — ‏הלוג ‏יושב ‏ב-`initDB`/`initKV` ‏שיוצאות ‏מוקדם ‏ב-`if (store) return` |
+| 18 | ‏שתי ‏קריאות HTTP ‏רצופות ‏מרוחקות **21-22ms** ⇒ ‏שתי ‏חותמות ISO ‏שונות ‏מובטחות | `date +%s%3N` ‏סביב ‏שני `curl` ‏ל-`zd_echo` | `delta1=22ms delta2=21ms` (‏ו-`rtt≈2.7ms` ‏לקריאה ‏בודדת). ‏זה ‏**‏בלי** ‏משיכת-ספק; ‏עם ‏המשיכה ‏מתווספים 79-298ms (‏סיכון 14) |
+| 19 | `vite dev` ‏עולה ‏ב-**11.6 ‏שנ'** ⇒ `sleep 10`/`sleep 12` ‏אינם ‏מספיקים | `tail /tmp/vite-5273b.log` ‏אחרי ‏ריצה ‏שנתנה `000` | `VITE v5.4.11  ready in 11585 ms` — ‏ו-`ss` ‏ב-t=12s ‏החזיר ‏ריק ⇒ ‏ארבעה `curl` ‏החזירו `000` |
 
 ### ‏המסקנה המחייבת ‏מ-2, ‏מ-6 ‏ומ-8
 
@@ -221,8 +257,11 @@ ss -ltnp | grep -q ":$P " && echo "‏עדיין ‏תפוס — ‏הרוג ‏
 | 6 | `synced`/`fetchedAt` ‏נבדקו ‏רק ‏כערכים בודדים | ‏נוספו: `fetchedAt` **‏קפוא** ‏בזמן חנק, **‏ומתקדם** ‏אחרי פקיעה | — |
 | 7 | ‏לא נבדק ש-`sender` ‏מנורמל דו-כיוונית, ‏ולא ש-`since` ‏עובד | ‏נוספו 2 ‏שורות `sender` ‏ו-5 ‏שורות `since` (‏כולל שורה ‏ישנה ‏בפורמט ‏הערום ‏של ימות) | ‏עובדה 7 |
 | 8 | `/api/numbers` ‏נבדק ‏רק ‏בספירה (2 ‏"‏במקרה"‏ ‏אפשרי) | ‏נוסף: ‏הרשימה ‏מכילה ‏את שני המספרים ‏בשמם; ‏ונוסף 401 ‏ל-`/api/numbers` | ‏עובדות 4, 5 |
+| 9 | **r4** — ‏סעיף `/api/sync` ‏שנוסף ‏ב-`23107e1` ‏מדד "‏מתעלם ‏מהחנק"‏ ‏ב-**‏קוד 200 ‏בלבד**. ‏מימוש ‏שנחנק ‏ומחזיר `{synced:false}` ‏מחזיר 200 ‏גם ‏הוא ⇒ **‏השורה ‏לא ‏יכלה ‏להיכשל** — ‏בדיוק ‏הפגם ‏של ‏שורה 2 ‏בטבלה ‏הזאת, ‏שחזר | ‏הוחלפה ‏ב-`fetchedAt` ‏של ‏שתי ‏קריאות ‏רצופות, ‏שחייב ‏להתקדם. ‏נוספה ‏עזרת `jkey` (‏מבדילה "‏שדה ‏חסר"‏ ‏מ-"‏קיים ‏וערכו 0"‏, ‏מה ש-`jf` ‏לא ‏עושה) | ‏עובדה 18 |
+| 10 | **r4** — ‏שני ‏סעיפים ‏נשאו ‏את ‏המספר "6"‏ | ‏סעיף ‏ה-sync ‏הוא **7**, ‏ורץ **‏אחרון ‏במכוון**: ‏הוא ‏כותב ‏את ‏חותמת ‏הסנכרון, ‏ולכן ‏לפני ‏סעיף 6 ‏היה ‏מרעיל ‏את ‏מדידת ‏החנק | — |
 
-**‏הרצה על ה-base** (`74032cf`, ‏שרת פיתוח על 5273) — **‏הפלט המלא, ‏כלשונו**:
+**‏הרצה על ה-base** (`23107e1` + ‏תיקוני ‏השער ‏של r4, ‏שרת פיתוח על 5273) —
+**‏הפלט המלא, ‏כלשונו, ‏34 ‏שורות ‏וכולן ‏אדומות**:
 
 ```
 PORT=5273 · ZADARMA_SECRET len=20 · API_KEY len=15 · THROTTLE=5s · WAIT=7s · RUN=1394193
@@ -263,13 +302,21 @@ PORT=5273 · ZADARMA_SECRET len=20 · API_KEY len=15 · THROTTLE=5s · WAIT=7s �
     ✗ fetchedAt קפוא בזמן חנק           no (צפוי yes)
     ✗ אחרי פקיעת החנק — מושכת שוב ERR (צפוי True)
     ✗ fetchedAt התקדם                         no (צפוי yes)
+--- 7. /api/sync — מה שה-cron יקרא אליו ---
+    ✗ POST בלי מפתח → 401                 404 (צפוי 401)
+    ✗ POST עם מפתח → 200                   404 (צפוי 200)
+    ✗ מחזיר inserted                          ERR (צפוי yes)
+    ✗ מתעלם מהחנק — fetchedAt מתקדם no (צפוי yes)
 GATE: FAIL
+GATE_EXIT=1
 ```
 
-> **‏שקיפות**: ‏בהרצה הראשונה ‏שורת "`fetchedAt` ‏קפוא"‏ ‏הייתה **‏ירוקה על ה-base** — ‏כי
-> `ERR = ERR`. ‏שורת-שער שאינה יכולה להיכשל היא באג בשער; ‏היא תוקנה (`[ "$F1" != ERR ]`)
-> ‏והשער הורץ שוב. ‏הפלט למעלה הוא ‏ההרצה ‏שאחרי ‏התיקון, ‏מודבק ‏כלשונו ‏מ-`GATE_EXIT=1`:
-> **30 ‏שורות, ‏כולן אדומות.**
+> **‏שקיפות — ‏אותו ‏פגם ‏נתפס ‏פעמיים ‏בשער ‏הזה:**
+> **(‏א)** ‏בהרצה הראשונה (r1) ‏שורת "`fetchedAt` ‏קפוא"‏ ‏הייתה **‏ירוקה על ה-base** ‏כי `ERR = ERR`.
+> **(‏ב)** ‏ב-r4 ‏שורת "‏מתעלם ‏מהחנק"‏ ‏שנוספה ‏ב-`23107e1` ‏מדדה ‏קוד 200 ‏בלבד — ‏ולכן ‏הייתה
+> ‏נשארת ‏ירוקה ‏גם ‏מול ‏מימוש ‏שחונק ‏את `/api/sync`, ‏כלומר ‏מול ‏בדיוק ‏הבאג ‏שהיא ‏שם ‏לתפוס.
+> ‏שתיהן ‏תוקנו ‏והשער ‏הורץ ‏שוב. **‏שורת-שער שאינה יכולה להיכשל היא באג בשער**, ‏ולא ‏"‏בדיקה
+> ‏עדינה"‏. ‏הפלט למעלה הוא ‏ההרצה ‏שאחרי ‏התיקון.
 
 ---
 
@@ -282,6 +329,10 @@ GATE: FAIL
 ‏אומרת ‏במפורש ‏מה קרה (`synced`, `fetchedAt`), ‏כדי שהסוכן ‏יבחין בין ‏"‏אין הודעה חדשה"‏
 ‏ל"‏לא נמשך כלום"‏. ‏בלי מפתח — 401; ‏בלי `API_KEY` ‏בשרת — 503.
 
+‏ובנוסף — **`POST /api/sync`**: ‏משיכה ‏מכוונת ‏מכל ‏הספקים ‏אל D1, ‏שמחזירה `{ inserted,
+fetchedAt, errors }` ‏ו**‏מתעלמת ‏מהחנק**. ‏זהו ‏האנדפוינט ‏שה-Worker ‏המתוזמן ‏של ‏**‏סלייס B**
+‏יקרא ‏אליו; ‏בלעדיו ‏הודעות ‏ימות ‏נכנסות ל-D1 ‏רק ‏כשסוכן ‏במקרה ‏קורא ‏ל-`/api/messages`.
+
 ---
 
 ## §2 — Scope
@@ -289,7 +340,10 @@ GATE: FAIL
 | ‏פיצ'ר | ‏כן/‏לא | ‏לאן |
 |---|---|---|
 | `GET /api/messages` · `GET /api/numbers` | ✅ | ‏הסלייס הזה |
+| **`POST /api/sync`** — ‏משיכה ‏מכוונת, ‏מתעלמת ‏מהחנק, ‏מחזירה `inserted` | ✅ | ‏הסלייס הזה (‏פקודת-המשימה §8א0) |
 | `API_KEY` — Bearer ‏או `X-API-Key`; ‏חסר-בשרת → 503 | ✅ | ‏הסלייס הזה |
+| ‏שינוי `hooks.server.ts` (‏למשל ‏פטור-CSRF ‏ל-`/api/sync`) | ❌ | ‏אסור — §9 ‏ש"פ 8. ‏ה-403 ‏על `Origin` ‏זר ‏נשאר, ‏ומתועד |
+| ‏ה-Worker ‏המתוזמן ‏עצמו (`scheduled()`, `wrangler.toml` ‏של cron) | ❌ | **‏סלייס B**. ‏כאן ‏רק ‏מה ‏שהוא ‏יקרא ‏אליו |
 | ‏חנק המשיכה מעל `KVStore` ‏הקיים + `REFRESH_THROTTLE_SEC` | ✅ | ‏הסלייס הזה |
 | ‏סינון `dest`, `sender`, `since`, `limit` | ✅ | ‏הסלייס הזה |
 | ‏נרמול טלפונים דו-כיווני (`pure/phone.ts`) | ✅ | ‏הסלייס הזה |
@@ -353,6 +407,33 @@ GATE: FAIL
                                   ▼
         { messages, count, total, synced, fetchedAt, errors }
 ```
+
+**‏והמסלול ‏השני — `POST /api/sync`** (‏מה ‏שה-cron ‏של ‏סלייס B ‏יקרא ‏אליו):
+
+```
+  POST /api/sync      Authorization: Bearer <API_KEY>
+        │
+        ▼
+  ┌─────────────────────────────────────────────────────────────┐
+  │ hooks.server.ts:19-24 — ‏בדיקת CSRF ‏ידנית ‏לכל non-GET  🔴    │
+  │   Origin ‏זר → **403**, ‏לפני ‏הראוט ‏ולפני assertApiKey        │
+  │   ‏בלי Origin (curl / Worker) → ‏ממשיך.  ‏עובדה 16            │
+  └───────────────┬─────────────────────────────────────────────┘
+                  ▼
+        assertApiKey(request)          ‏חסר/‏שגוי → 401 · ‏אין ‏מפתח ‏בשרת → 503
+                  ▼
+  ┌─────────────────────────────────────────────────────────────┐
+  │ syncNow()   ← server/sync.ts                                │
+  │   ‏**‏אינו ‏קורא ‏את ‏החנק**. ‏תמיד ‏מושך.                        │
+  │   { inserted, errors } = pullProviders()                    │
+  │   kv.set('sync:last', iso, keyTtlSec(sec))  ← ‏כן ‏מחדש ‏חותמת │
+  └───────────────┬─────────────────────────────────────────────┘
+                  ▼
+        { inserted, fetchedAt, errors }
+```
+
+> `syncNow` **‏כן ‏כותב** ‏את ‏החותמת ‏למרות ‏שאינו ‏קורא ‏אותה: ‏הוא ‏באמת ‏משך, ‏ולכן `GET`
+> ‏שיבוא ‏מיד ‏אחריו ‏צודק ‏כשהוא ‏נחנק. ‏ראה §9 ‏ש"פ 9.
 
 ---
 
@@ -539,16 +620,22 @@ npm run check                     # 0 errors and 0 warnings
 ```ts
 export interface ProviderError { provider: string; message: string }
 
+/** ‏מה ‏שסבב-משיכה ‏אחד ‏הניב. `inserted` ‏הוא ‏הסכום ‏על ‏פני ‏כל ‏הספקים. */
+export interface PullResult { inserted: number; errors: ProviderError[] }
+
 /** ‏משיכה מכל הספקים ‏ושמירה ל-D1. ‏שגיאת ספק ‏אינה מפילה את השאר — ‏היא מוחזרת. */
-export async function pullProviders(): Promise<ProviderError[]> {
+export async function pullProviders(): Promise<PullResult> {
     const db = getDB();
     const errors: ProviderError[] = [];
+    let inserted = 0;
     for (const provider of getProviders()) {
         try {
             const messages = await provider.fetchMessages();
             if (messages.length > 0) {
-                const inserted = await db.insertMessages(messages, provider.name);
-                apiLogger.debug({ provider: provider.name, fetched: messages.length, inserted }, 'סנכרון הודעות');
+                const n = await db.insertMessages(messages, provider.name);
+                inserted += n;
+                // 🔴 ‏שם ‏השדה ‏בלוג ‏נשאר `inserted` ‏והערך ‏נשאר ‏**‏פר-ספק** — ‏זהה ‏להיום.
+                apiLogger.debug({ provider: provider.name, fetched: messages.length, inserted: n }, 'סנכרון הודעות');
             }
         } catch (error) {
             const message = error instanceof Error ? error.message : 'unknown';
@@ -556,7 +643,7 @@ export async function pullProviders(): Promise<ProviderError[]> {
             errors.push({ provider: provider.name, message });
         }
     }
-    return errors;
+    return { inserted, errors };
 }
 
 export async function refreshMessages(): Promise<Message[]> {
@@ -566,6 +653,11 @@ export async function refreshMessages(): Promise<Message[]> {
     return allMessages;
 }
 ```
+
+> **‏למה ‏מותר ‏ש-`refreshMessages` ‏יקרא `getDB()` ‏פעמיים** (‏פעם ‏בתוך `pullProviders`
+> ‏ופעם ‏אצלו): ‏עובדה 17 — `getDB()` ‏הוא getter ‏מעל singleton (`if (!store) throw; return store`).
+> ‏אין ‏יצירה ‏מחדש ‏ואין ‏לוג ‏נוסף; ‏הלוג ‏יושב ‏ב-`initDB`, ‏שיוצאת ‏מוקדם ‏ב-`if (store) return`.
+> ‏כלומר ‏החילוץ ‏משאיר ‏את ‏רצף ‏הלוגים ‏**‏זהה ‏בית-בית** — ‏וזה ‏מה ש-DoD 9 ‏מודד.
 
 **‏תוספת ‏שנייה ‏ויחידה ‏בקובץ ‏הזה — ‏הערה ‏מעל `groupMessagesByPhone`** (‏אביגיל r2 ‏ממצא 5).
 ‏אל ‏תשנה ‏את ‏גוף ‏הפונקציה:
@@ -596,35 +688,56 @@ export interface SyncResult {
     synced: boolean;
     /** ISO ‏של המשיכה ‏האחרונה — ‏הנוכחית ‏אם `synced`, ‏אחרת ‏הקודמת. */
     fetchedAt: string;
+    /** ‏כמה ‏שורות ‏חדשות ‏נכנסו ‏ל-D1 ‏בקריאה ‏**‏הזאת**. ‏נחנק ⇒ `0`. */
+    inserted: number;
     errors: ProviderError[];
+}
+
+/** ‏משיכה ‏+ ‏חותמת. ‏משותף ל-`syncThrottled` ‏ול-`syncNow` ‏כדי ‏שלא ‏יתפצלו. */
+async function pullAndStamp(now: number, throttleSec: number): Promise<SyncResult> {
+    const { inserted, errors } = await pullProviders();
+    const iso = new Date(now).toISOString();
+    try {
+        await getKV().set(SYNC_KEY, iso, keyTtlSec(throttleSec));
+    } catch (error) {
+        apiLogger.error({ error: error instanceof Error ? error.message : 'unknown' }, 'חנק: כתיבת חותמת נכשלה');
+    }
+    return { synced: true, fetchedAt: iso, inserted, errors };
 }
 
 export async function syncThrottled(now: number = Date.now()): Promise<SyncResult> {
     const throttleSec = parseThrottleSec(env.REFRESH_THROTTLE_SEC);
-    const kv = getKV();
 
     let last: string | null = null;
     try {
-        last = await kv.get(SYNC_KEY);
+        last = await getKV().get(SYNC_KEY);
     } catch (error) {
         // ‏קריאת KV ‏שנכשלה ‏אינה מצדיקה 500 ‏לסוכן — ‏היא ‏רק ‏מבטלת את החנק לסבב הזה.
         apiLogger.warn({ error: error instanceof Error ? error.message : 'unknown' }, 'חנק: קריאת KV נכשלה');
     }
 
     if (isThrottled(last, now, throttleSec)) {
-        return { synced: false, fetchedAt: last as string, errors: [] };
+        return { synced: false, fetchedAt: last as string, inserted: 0, errors: [] };
     }
 
-    const errors = await pullProviders();
-    const iso = new Date(now).toISOString();
-    try {
-        await kv.set(SYNC_KEY, iso, keyTtlSec(throttleSec));
-    } catch (error) {
-        apiLogger.error({ error: error instanceof Error ? error.message : 'unknown' }, 'חנק: כתיבת חותמת נכשלה');
-    }
-    return { synced: true, fetchedAt: iso, errors };
+    return pullAndStamp(now, throttleSec);
+}
+
+/**
+ * ‏משיכה ‏**‏מכוונת** — ‏מה ‏שה-Worker ‏המתוזמן ‏של ‏סלייס B ‏יקרא ‏אליו.
+ *
+ * 🔴 **‏אינו ‏קורא ‏את ‏החנק ‏בכלל** (‏פקודת-המשימה §8א0: «‏קריאה ‏מכוונת, ‏לא polling ‏מקרי»).
+ * ‏אבל ‏הוא ‏**‏כן ‏מחדש ‏את ‏החותמת**, ‏כי ‏הוא ‏באמת ‏משך — ‏ראה §9 ‏ש"פ 9.
+ */
+export async function syncNow(now: number = Date.now()): Promise<SyncResult> {
+    return pullAndStamp(now, parseThrottleSec(env.REFRESH_THROTTLE_SEC));
 }
 ```
+
+> **‏שים ‏לב ‏למה ‏שאסור ‏לעשות ‏כאן**: ‏לממש ‏את `syncNow` ‏כ-`syncThrottled(now)` ‏עם ‏דגל,
+> ‏או ‏לקרוא ‏ל-`kv.del(SYNC_KEY)` ‏לפני ‏קריאה ‏ל-`syncThrottled`. ‏הראשון ‏מזמין ‏את ‏הבאג
+> ‏שהשער ‏תופס (‏החנק ‏"‏נדלף"‏ ‏ל-`/api/sync`), ‏השני ‏עושה ‏שתי ‏פעולות KV ‏במקום ‏אחת ‏ומייצר
+> ‏חלון ‏מרוץ. **‏שניהם ‏קוראים ‏ל-`pullAndStamp` ‏ישירות.**
 
 > 🔴 `keyTtlSec` ‏ולא `throttleSec` ‏ב-`kv.set`. ‏מי שיעביר 5 ‏יקבל
 > `KV PUT failed: 400 Invalid expiration_ttl of 5` (‏עובדה 2) — ‏והמפתח **‏לא ייכתב**,
@@ -635,12 +748,13 @@ export async function syncThrottled(now: number = Date.now()): Promise<SyncResul
 ```bash
 npm run check && npm run test:unit && TZ=UTC npm run test:unit
 grep -n "keyTtlSec" src/lib/server/sync.ts        # ‏חייב להופיע ב-kv.set
+grep -n "SYNC_KEY" src/lib/server/sync.ts          # ‏קריאה ‏אחת ‏בלבד ‏ב-syncThrottled; ‏אין `del`
 grep -rn "refreshMessages" src/                    # ‏הקוראים ‏לא השתנו: +page.server.ts, sms-service
 ```
 
 ---
 
-### Commit 3 — ‏שני הראוטים (approach: **integration**) — ‏כאן השער נהיה ירוק
+### Commit 3 — ‏שלושת הראוטים (approach: **integration**) — ‏כאן השער נהיה ירוק
 
 **`src/lib/pure/messageFilters.ts`** (‏חדש — **‏אל תעתיק מהענף האחר**, ‏מודל שונה):
 
@@ -748,11 +862,40 @@ export const GET: RequestHandler = async ({ request }) => {
 > ‏שורת-השער "‏שני מספרים"‏ ‏תיפול. ‏זו **‏נפילת סביבה** — ‏בדוק ‏עם ‏הבדיקה ‏שב-§6 ‏סיכון 4
 > ‏לפני ‏שאתה מחפש באג בקוד שלך.
 
+**`src/routes/api/sync/+server.ts`** (‏חדש — ‏זה ‏מה ‏שה-cron ‏של ‏סלייס B ‏יקרא ‏אליו):
+
+```ts
+import { json } from '@sveltejs/kit';
+import type { RequestHandler } from './$types';
+import { assertApiKey } from '$lib/server/apiKeyAuth';
+import { syncNow } from '$lib/server/sync';
+
+/**
+ * ‏משיכה ‏מכוונת ‏מכל ‏הספקים ‏אל D1. **‏מתעלמת ‏מהחנק** ‏במכוון:
+ * ‏זו ‏קריאה ‏מתוזמנת, ‏לא polling ‏מקרי (‏פקודת-המשימה §8א0).
+ *
+ * 🔴 ‏קריאה ‏עם ‏כותרת `Origin` ‏זרה ‏תקבל **403 ‏מ-`hooks.server.ts`** ‏לפני ‏שהיא ‏מגיעה
+ * ‏לכאן (‏עובדה 16). `curl` ‏ו-`fetch` ‏של Worker ‏אינם ‏שולחים `Origin` ⇒ ‏תקין.
+ */
+export const POST: RequestHandler = async ({ request }) => {
+    assertApiKey(request);
+    const { inserted, fetchedAt, errors } = await syncNow();
+    return json({ inserted, fetchedAt, errors });
+};
+```
+
+> ‏למה `POST` ‏ולא `GET`: ‏זו ‏פעולה ‏עם ‏תופעת-לוואי (‏כתיבה ל-D1 ‏ולחותמת). ‏השער ‏מודד
+> `-X POST`; `GET /api/sync` ‏אינו ‏נדרש ‏ואל ‏תוסיף ‏אותו.
+>
+> **‏מבנה ‏התשובה ‏של `/api/messages` ‏לא ‏משתנה ‏ב-r4**: `inserted` ‏נחשף ‏**‏רק** ‏ב-`/api/sync`,
+> ‏שכל ‏תכליתו ‏היא "‏כמה ‏הכנסת"‏. ‏ב-`/api/messages` ‏הסוכן ‏כבר ‏מקבל `synced`, `total`
+> ‏ואת ‏ההודעות ‏עצמן. ‏אל ‏תוסיף ‏שדות ‏שהשער ‏אינו ‏מודד.
+
 **Verification**:
 
 ```bash
 # ‏שרת פיתוח ב-worktree, ‏ואז:
-GATE_PORT=5273 ./dev/gate-m2m-api.sh          # ‏דרוש: GATE: PASS, exit 0, ‏כל 30 ‏השורות
+GATE_PORT=5273 ./dev/gate-m2m-api.sh          # ‏דרוש: GATE: PASS, exit 0, ‏כל 34 ‏השורות
 GATE_PORT=5273 ./dev/gate-webhook.sh          # ‏רגרסיה: ‏חייב להישאר GATE: PASS
 npm run check && npm run test:unit && TZ=UTC npm run test:unit
 ```
@@ -770,12 +913,16 @@ npm run check && npm run test:unit && TZ=UTC npm run test:unit
   ```
   🔴 **‏ערכי דמה. ‏אסור להעתיק מ-`.env`.**
 - **`README.md`** — ‏סעיף `## API לסוכנים (M2M)` ‏אחרי `## מיגרציות D1`:
-  ‏שני האנדפוינטים, ‏שתי צורות האימות, ‏טבלת הפרמטרים (`dest`/`sender`/`since`/`limit`),
+  ‏**‏שלושת** ‏האנדפוינטים, ‏שתי צורות האימות, ‏טבלת הפרמטרים (`dest`/`sender`/`since`/`limit`),
   ‏כולל ‏המקרים ‏הקצה ‏שהוכרעו: `limit=0` ‏הוא ‏אפס ‏ולא ‏"‏בלי ‏הגבלה"‏, `since=0` ‏מחזיר ‏ריק
   ("0 ‏שניות ‏אחורה"‏), ‏ומספר ‏בלי ‏ספרות ‏ב-`dest`/`sender` ‏**‏נכשל ‏סגור** ‏ומחזיר ‏ריק,
   ‏מבנה התשובה, ‏ו**‏משמעות `synced`/`fetchedAt`** ‏לסוכן ‏שממתין לקוד.
   ‏כלול ‏את הרצפה: ‏החנק ‏עובד ‏בדיוק-שניות ‏מקומית, ‏ובייצור ‏הוא ‏best-effort ‏בגלל
   ‏העקביות-בסופו-של-דבר של KV (§5ב).
+  ‏ועל `POST /api/sync` ‏כלול ‏שלושה ‏דברים: ‏שהוא **‏מתעלם ‏מהחנק** ‏ולכן ‏מיועד ‏לקריאה
+  ‏מתוזמנת ‏ולא ‏ל-polling · ‏שהוא ‏מחזיר `inserted` ‏שסופר ‏**‏שורות ‏חדשות ‏בלבד** ‏ולכן
+  0 ‏הוא ‏תשובה ‏תקינה · ‏ו**‏שקריאה ‏עם `Origin` ‏זר ‏מקבלת 403** (‏עובדה 16) —
+  ‏השורה ‏שתחסוך ‏לסלייס B ‏שעת ‏דיבוג.
 - **`docs/walkthrough.md`** — ‏פלטי ה-Verification ‏של כל commit, ‏כולל ‏פלט השער ‏המלא.
 
 **Verification**: `npm run check` · `git diff` ‏נקי מסודות.
@@ -786,7 +933,7 @@ npm run check && npm run test:unit && TZ=UTC npm run test:unit
 
 | # | ‏בדיקה | ‏איך | ‏קריטריון |
 |---|---|---|---|
-| 1 | ‏השער ירוק | `GATE_PORT=5273 ./dev/gate-m2m-api.sh` | `GATE: PASS`, exit 0, **‏כל 30 ‏השורות** |
+| 1 | ‏השער ירוק | `GATE_PORT=5273 ./dev/gate-m2m-api.sh` | `GATE: PASS`, exit 0, **‏כל 34 ‏השורות** |
 | 2 | ‏השער ‏ירוק ‏גם בהרצה **‏שנייה ‏רצופה** | ‏אותה פקודה ‏מיד שוב | `GATE: PASS` — ‏מוכיח ‏שההכנה ‏והנונס ‏עובדים |
 | 3 | **`API_KEY` ‏חסר ⇒ 503** | ‏שרת-משנה: `API_KEY= NODE_OPTIONS=… npx vite dev --port 5274 --strictPort` ‏ואז `curl -s -o /dev/null -w '%{http_code}' localhost:5274/api/messages` | `503` (‏ולא 401 ‏ולא 200). ‏הרוג ‏את ה-PID ‏שהשקת |
 | 4 | **‏ה-knob ‏נאכף** | ‏שלושה ‏צעדים, ‏בסדר ‏הזה: **(‏א)** ‏כבה ‏את ‏שרת 5273 (‏מתכון §0 — ‏אותו worktree ⇒ ‏אותו `.wrangler/state`) · **(‏ב)** 🔴 **‏מחק ‏את ‏החותמת**: `npx wrangler kv key delete --local --binding SMS_INBOX 'sync:last'` — ‏היא ‏שורדת ‏על ‏**‏הדיסק** 60 ‏שנ' ‏גם ‏אחרי ‏שהשרת ‏מת, ‏ומול ‏חנק ‏של 30 ‏הקריאה ‏הראשונה ‏הייתה ‏נחנקת ‏בלי ‏שום ‏באג (‏אביגיל r2 ‏ממצא 2) · **(‏ג)** ‏שרת ‏יחיד `REFRESH_THROTTLE_SEC=30 … --port 5274`; ‏קריאה, ‏ואז ‏קריאה ‏אחרי 8 ‏שניות | ‏הראשונה `synced=true`, ‏השנייה `synced=false` — ‏כלומר 30 ‏נאכף ‏ולא 5 ‏מקודד. (‏פקודת ‏המחיקה ‏נמדדה: ‏אחריה `kv key get` ‏מחזיר `Value not found`) |
@@ -796,7 +943,7 @@ npm run check && npm run test:unit && TZ=UTC npm run test:unit
 | 8 | **‏רגרסיה: ‏שער הסלייס הקודם** | `GATE_PORT=5273 ./dev/gate-webhook.sh` | `GATE: PASS` |
 | 9 | **‏רגרסיה: ‏מסלול ה-UI ‏עדיין עובד** | 🔴 **‏אל ‏תריץ `npx playwright test`** — `playwright.config.ts` ‏נעול ‏על `baseURL: localhost:5173` ‏עם `reuseExistingServer`, ‏כלומר ‏הוא ‏ימדוד ‏את ‏**‏השרת ‏של ‏המשתמשת** ‏ואת ‏הקוד ‏שלה, ‏והספק ‏היחיד ‏פונה ‏ל-`/messages` ‏שאינו ‏נתיב ‏בריפו (‏אביגיל r2 ‏ממצא 3). ‏במקומו — ‏המתכון ‏שמרדכי ‏הריצה ‏על ‏ה-base, ‏מול ‏**‏הפורט ‏שלך**: ‏ראה ‏את ‏הבלוק ‏מתחת ‏לטבלה | `HTTP 200` · ‏הגוף ‏מכיל ‏את ‏**‏שני** ‏המספרים ‏ואת `grouped` ‏ו-`authenticated`. ‏הדבק ‏את ‏הפלט |
 | 10 | **‏מוטציה M1 — ‏ביטול החנק** | ‏החלף ‏את גוף `isThrottled` ‏ב-`return false`, ‏שער, ‏החזר | ‏נופלות **‏בדיוק ‏שתיים**: "‏קריאה מיָדית נחנקת"‏ ‏ו-"`fetchedAt` ‏קפוא"‏. ‏שינוי בשורה אחרת = ‏רגרסיה. 🔴 **‏סטייה ‏מוצהרת ‏מפקודת-המשימה §8ב**, ‏שנעלה ‏"**‏רק** ‏שורת ‏'‏נחנקת'‏"‏: ‏השער ‏שלנו ‏הוסיף ‏שורה ‏שנייה (`fetchedAt` ‏קפוא) ‏שמודדת ‏את ‏**‏אותה** ‏תכונה ‏מזווית ‏שנייה, ‏ולכן ‏היא ‏חייבת ‏ליפול ‏איתה. ‏אימות: ‏אביגיל r2, ‏שורה-שורה. ‏זו ‏הרחבה, ‏לא ‏ריכוך |
-| 11 | **‏מוטציה M2 — ‏ביטול נרמול ה-`dest`** | ‏ב-`filterMessages` ‏החלף `phoneMatches(m.destination, opts.dest)` ‏ב-`m.destination === opts.dest`, ‏שער, ‏החזר | **‏נופלת ‏שורה ‏אחת ‏בדיוק**: "`dest` ‏מקומי מוצא בינלאומי"‏. ‏כל ‏29 ‏האחרות ‏נשארות ‏ירוקות — ‏כולל 3 ‏שורות ‏`dest` ‏האחרות ‏ו-3 ‏שורות ‏`since` (‏אינן ‏שולחות `dest` ‏כלל). ‏שורה ‏נוספת ‏שנופלת = **‏רגרסיה, ‏עצור** |
+| 11 | **‏מוטציה M2 — ‏ביטול נרמול ה-`dest`** | ‏ב-`filterMessages` ‏החלף `phoneMatches(m.destination, opts.dest)` ‏ב-`m.destination === opts.dest`, ‏שער, ‏החזר | **‏נופלת ‏שורה ‏אחת ‏בדיוק**: "`dest` ‏מקומי מוצא בינלאומי"‏. ‏כל ‏33 ‏האחרות ‏נשארות ‏ירוקות — ‏כולל 3 ‏שורות ‏`dest` ‏האחרות ‏ו-3 ‏שורות ‏`since` (‏אינן ‏שולחות `dest` ‏כלל). ‏שורה ‏נוספת ‏שנופלת = **‏רגרסיה, ‏עצור** |
 | 12 | **‏מוטציה M3 — ‏פרסינג נאיבי של תאריך** | ‏ב-`parseServerDate` ‏החזר `new Date(raw).getTime()` ‏תמיד, ‏ואז ‏שתי ריצות היוניט | **‏נמדד ע"י אביגיל, ‏זה ‏מה ‏שדרוש**: `npm run test:unit` → **`# fail 1`** (`not ok 4 - אזור זמן חלופי` — ‏הטסט ‏מעביר `'UTC'` ‏מפורשות ‏והמוטציה ‏מתעלמת ‏מהפרמטר) · `TZ=UTC npm run test:unit` → **`# fail 3`**. ‏המספר ‏שעולה ‏מ-1 ‏ל-3 ‏הוא ‏ההוכחה ‏שהתלות-ב-TZ ‏מכוסה. (‏המחרוזות ‏הן ‏פלט **Node 22**; ‏ב-25 ‏זה `ℹ fail 1` / `ℹ fail 3` ‏ו-`✖ אזור זמן חלופי`.) ‏החזר |
 | 13 | **‏מוטציה M4 — ‏רצפת ה-TTL** | ‏ב-`sync.ts` ‏העבר `throttleSec` ‏במקום `keyTtlSec(throttleSec)`, ‏הרץ ‏שער | ‏נופלות שורות החנק ‏(‏המפתח ‏לא נכתב). ‏הדבק ‏גם ‏את שגיאת ה-KV ‏מהלוג. ‏החזר |
 | 14 | ‏אין `--remote` ‏חדש | `if git diff integration/run-m2m-api-on-d1...HEAD -- . ':(exclude)README.md' ':(exclude)docs/' \| grep -q -- '--remote'; then echo FAIL; else echo OK; fi` | `OK` (‏אל תשתמש ב-`grep -c` ‏בשרשרת `&&`) |
@@ -805,6 +952,10 @@ npm run check && npm run test:unit && TZ=UTC npm run test:unit
 | 17 | ‏מסלול ה-UI ‏לא נגע | (‏א) `git diff … -- src/routes/+page.server.ts src/lib/components/` · (‏ב) `git diff … -- src/lib/utils/phone.ts` | (‏א) **‏ריק** · (‏ב) **‏רק ‏שורות ‏הערה** — ‏גוף ‏הפונקציה ‏זהה ‏בית-בית (§9 ‏ש"פ 2) |
 | 18 | ‏אין ראוטים מועתקים | (‏א) `grep -rn "EnrichedMessage\|accountId\|listAvailableNumbers" src/` · (‏ב) `grep -rn "server_date" src/routes/` | ‏שניהם ‏ריקים. **‏אל ‏תריץ ‏את (‏ב) ‏על ‏כל `src/`** — `datetime.ts` ‏נגזר ‏כלשונו ‏ומזכיר `server_date` ‏בהערות (‏שורות 6, 11, 42); ‏זה ‏תקין ‏ואין ‏לערוך ‏אותו |
 | 19 | ‏שדה `errors` ‏קיים ‏ושמיש | 🔴 `$API_KEY` **‏אינו ‏בסביבת ‏ה-shell** — ‏הוא ‏רק ‏ב-`.env` (‏אביגיל r2 ‏ממצא 4; ‏בלי ‏זה ‏מקבלים 401 ‏ו-`KeyError` ‏ומסיקים ‏באג ‏שאינו ‏קיים). ‏טען ‏קודם:<br>`set -a; . ./.env; set +a`<br>`curl -s -w '\nHTTP %{http_code}\n' -H "Authorization: Bearer $API_KEY" 'http://localhost:5273/api/messages?limit=1' \| python3 -c 'import sys,json;t=sys.stdin.read();b=t.rsplit("HTTP",1);d=json.loads(b[0]);print("HTTP"+b[1].strip(), "| keys:", sorted(d), "| errors:", d.get("errors"))'` | `HTTP 200` · `errors` ‏קיים ‏ברשימת ‏המפתחות ‏והוא **‏רשימה ‏ריקה** ‏מקומית. ‏אם ‏אינו ‏ריק — ‏הדבק ‏אותו: ‏זו ‏נפילת-ספק, ‏לא ‏באג ‏בקוד ‏שלך |
+
+| 20 | **‏מוטציה M5 — ‏החנק ‏דולף ל-`/api/sync`** | ‏ב-`src/routes/api/sync/+server.ts` ‏החלף `syncNow()` ‏ב-`syncThrottled()`, ‏הרץ ‏שער, ‏החזר | ‏נופלת **‏שורה ‏אחת ‏בדיוק**: "‏מתעלם ‏מהחנק — `fetchedAt` ‏מתקדם"‏. ‏שאר 33 ‏ירוקות — ‏**‏כולל** "POST ‏עם ‏מפתח → 200"‏ ‏ו-"‏מחזיר inserted"‏, ‏כי ‏מימוש ‏חנוק ‏עדיין ‏מחזיר 200 ‏ו-`inserted:0`. ‏זו ‏בדיוק ‏הסיבה ‏שהשורה ‏ההיא ‏תוקנה ‏ב-r4 (§0.6 ‏שורה 9) |
+| 21 | **`POST /api/sync` ‏נגיש ‏למי ‏שה-cron ‏יהיה** | `set -a; . ./.env; set +a` ‏ואז:<br>`curl -s -X POST -H "Authorization: Bearer $API_KEY" -w '\nHTTP %{http_code}\n' http://localhost:5273/api/sync` | `HTTP 200` ‏וגוף ‏עם `inserted` (‏מספר), `fetchedAt` (ISO) ‏ו-`errors`. **‏הדבק ‏את ‏הגוף.** ‏אם `errors` ‏אינו ‏ריק — ‏זו ‏נפילת-ספק, ‏לא ‏באג ‏בקוד ‏שלך |
+| 22 | **‏ה-403 ‏של ה-CSRF ‏מתועד ‏ולא ‏"‏תוקן"‏** | (‏א) `curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Origin: https://evil.example' -H "Authorization: Bearer $API_KEY" http://localhost:5273/api/sync` · (‏ב) `git diff integration/run-m2m-api-on-d1...HEAD -- src/hooks.server.ts` | (‏א) `403` — ‏**‏זו ‏ההתנהגות ‏הנכונה**, ‏לא ‏באג ‏לתקן (‏עובדה 16, §9 ‏ש"פ 8) · (‏ב) **‏ריק**. ‏נגיעה ב-`hooks.server.ts` ‏היא ‏טריגר-עצירה |
 
 ### ‏המתכון ‏של DoD 9 — ‏רגרסיית ‏מסלול ה-UI ‏בלי Playwright
 
@@ -869,8 +1020,19 @@ HTTP 200 | len 11667
   ‏אמיתיים (‏עובדה 3). ‏כיסוי ה-Mock ‏הוא ‏טסטי-יחידה ‏בלבד.
 - ❌ **‏לא נטען ‏שהשער בודק ‏מול זדרמה האמיתית** — ‏ההזרעה ‏היא webhook ‏עם ‏חתימה ‏מקומית.
   (`/api/numbers` **‏כן** ‏פוגע ב-API ‏האמיתי של זדרמה — ‏קריאת-קריאה ‏בלבד.)
-- ❌ **‏לא נטען שיש סנכרון מתוזמן.** ‏אם אף סוכן לא קורא — ‏אף הודעת ימות לא נכנסת ל-D1.
-  ‏פער ידוע ‏ומחוץ ל-scope.
+- ❌ **‏לא נטען שיש סנכרון מתוזמן.** ‏הסלייס ‏מספק ‏את `POST /api/sync`, ‏אבל **‏אף ‏אחד ‏לא
+  ‏קורא ‏לו**: ‏Cloudflare Pages Functions ‏אינם ‏תומכים ‏ב-Cron Triggers, ‏ולכן ‏ה-Worker
+  ‏המתוזמן ‏הוא **‏סלייס B**. ‏עד ‏אז — ‏אם ‏אף ‏סוכן ‏לא ‏קורא, ‏אף ‏הודעת ‏ימות ‏לא ‏נכנסת ל-D1.
+  **‏פער ‏ידוע ‏ומכוון, ‏לא ‏באג** (‏פקודת-המשימה §8א0, §8ד).
+- ❌ **‏לא נטען ש-`POST /api/sync` ‏נגיש ‏מכל ‏מקום.** ‏קריאה ‏עם ‏כותרת `Origin` ‏שאינה ‏זהה
+  ‏למקור ‏האתר ‏מקבלת **403** ‏מ-`hooks.server.ts:19-24`, ‏לפני ‏הראוט ‏ולפני ‏בדיקת ‏המפתח
+  (‏עובדה 16 — ‏נמדד). `curl` ‏ו-`fetch` ‏של Worker ‏אינם ‏שולחים `Origin`, ‏ולכן ‏המסלול
+  ‏שהסלייס ‏נועד ‏לו ‏עובד; ‏אבל ‏**‏דפדפן ‏ממקור ‏אחר ‏לא ‏יוכל ‏לקרוא ‏לאנדפוינט ‏הזה.**
+  ‏זו ‏החלטה (§9 ‏ש"פ 8), ‏לא ‏השמטה.
+- ❌ **‏לא נטען ש-`inserted` ‏שווה ‏למספר ‏ההודעות ‏החדשות ‏שהגיעו ‏מהספק.** ‏הוא ‏מונה ‏שורות
+  ‏ש-`INSERT OR IGNORE` ‏באמת ‏הכניס: `d1.ts:40` ‏עושה
+  `results.filter((r) => r.meta.changes > 0).length` ⇒ ‏הודעה ‏שכבר ‏קיימת ‏אינה ‏נספרת.
+  ‏משיכה ‏שנייה ‏רצופה ‏תחזיר ‏בדרך ‏כלל `inserted: 0` — ‏וזה ‏תקין.
 - ❌ **‏לא נטען ‏שהמפתח ‏נעלם ‏כשהחנק ‏פוקע.** `sync:last` ‏שורד ‏60 ‏שנ' (‏רצפת ה-TTL) ‏גם ‏כשהחנק
   5 ‏שנ'. ‏זה ‏בלתי-מזיק ‏**‏כי ‏ההחלטה ‏קוראת ‏את ‏הערך ‏ולא ‏את ‏עצם-הקיום** — ‏אבל ‏מי ‏שיסתכל ‏ב-KV
   ‏ויראה ‏מפתח ‏"‏חי"‏ ‏אחרי ‏שהחנק ‏פקע ‏לא ‏מצא ‏באג.
@@ -885,7 +1047,7 @@ HTTP 200 | len 11667
 | # | ‏סיכון | ‏מקור | ‏מיטיגציה |
 |---|---|---|---|
 | 1 | 🔴 ‏העברת `throttleSec` ‏ל-`kv.set` ⇒ KV ‏זורק ‏והחנק ‏לא קיים | ‏עובדה 2 | `keyTtlSec()` ‏+ ‏טסט 10 ‏+ ‏מוטציה M4 ‏+ ‏הערה בקוד |
-| 2 | ‏שורת-שער ‏שאינה יכולה להיכשל | ‏נתפס ‏בבניית השער (§0.6) | ‏כל 30 ‏השורות ‏אדומות על ה-base — ‏הפלט ‏מודבק |
+| 2 | ‏שורת-שער ‏שאינה יכולה להיכשל | ‏נתפס **‏פעמיים** (§0.6 ‏שורות 2, 9) | ‏כל 34 ‏השורות ‏אדומות על ה-base — ‏הפלט ‏מודבק. ‏כל ‏שורה ‏שנוספת ‏לשער ‏חייבת ‏להיבדק ‏**‏אדומה ‏על ‏ה-base** ‏לפני ‏שהיא ‏נחשבת |
 | 3 | ‏53 ‏הודעות ימות ‏מזייפות ספירות | ‏עובדה 6 | ‏ספירה ‏ממוקדת ‏לפי טקסט-probe ‏עם nonce |
 | 4 | `/api/numbers` = 1 ‏כי זדרמה נכשלת ‏בשקט | `zadarma.ts:52-55` | **‏בדיקת סביבה לפני ‏האשמת הקוד**: ‏חפש ‏בלוג `Zadarma: שגיאה בשליפת מספרי טלפון`. ‏נמדד היום: `HTTP 200`, ‏מספר אחד (‏עובדה 4) |
 | 5 | ‏באג TZ ‏בלתי-נראה ‏במכונה ‏ומתפוצץ ‏בייצור | ‏עובדה 8 | `parseServerDate` ‏+ `TZ=UTC npm run test:unit` ‏+ ‏מוטציה M3 |
@@ -901,6 +1063,10 @@ HTTP 200 | len 11667
 | 14 | ‏החלון ‏האפקטיבי ‏קטן ‏מ-`REFRESH_THROTTLE_SEC` | `syncThrottled` ‏חותם `now` **‏לפני** ‏המשיכה | ‏נמדד (‏אביגיל): ‏משיכת ‏ימות **79-298ms** ‏ל-53 ‏שורות ⇒ ‏פחות ‏מ-6% ‏מחלון ‏של 5 ‏שנ'. ‏אם ‏סעיף 6 ‏בשער ‏מתחיל ‏להבהב ‏בעתיד — ‏חפש ‏כאן, ‏זו ‏האטה ‏של ‏ימות |
 | 15 | ‏החנק ‏חונק ‏גם ‏את ‏מסלול ה-UI | ‏עיצוב | `syncThrottled` ‏נקרא ‏**‏רק** ‏מהראוט. `+page.server.ts` ‏ממשיך ‏ב-`refreshMessages` |
 | 16 | ‏שדה `errors` ‏מדליף פרטים | ‏הודעות ספק | ‏רק `provider` ‏ו-`message` ‏של השגיאה; ‏אין טוקנים ‏בהודעות ‏שנמדדו |
+| 17 | 🔴 ‏אליעזר ‏יראה 403 ‏על `/api/sync`, ‏יסיק ‏"‏באג ‏באימות"‏ ‏וישנה ‏את `hooks.server.ts` | ‏עובדה 16 | ‏המנגנון ‏מתועד ‏בשלושה ‏מקומות (‏עובדה 16, ‏דיאגרמת §3, ‏הערה ‏בראוט) + DoD 22 ‏דורש diff ‏**‏ריק** ‏ב-`hooks.server.ts` + ‏טריגר-עצירה. **‏אם ‏קיבלת 403 — ‏הסר ‏את `-H Origin`, ‏אל ‏תיגע ‏ב-hook** |
+| 18 | ‏החנק ‏"‏דולף"‏ ‏ל-`/api/sync` (‏שימוש ‏ב-`syncThrottled` ‏במקום `syncNow`) | ‏שני ‏שמות ‏דומים ‏באותו ‏מודול | ‏מוטציה M5 (DoD 20) + ‏שורת-שער ‏שמודדת `fetchedAt` ‏ולא ‏קוד 200 |
+| 19 | ‏הרצת ‏השער ‏מוקדם ‏מדי ‏אחרי ‏הרמת ‏השרת ⇒ `000` ‏שנראה ‏ככשל ‏מוצר | ‏עובדה 19 (‏קרה ‏לי) | ‏המתנה ‏**‏פעילה** ‏ב-§0 (‏לולאת `ss` + ‏לולאת `curl` ‏עד 200), ‏לא `sleep` ‏קבוע |
+| 20 | ‏אימות ‏"‏אין ‏יתומים"‏ ‏ב-`pgrep -f` ‏נותן ‏חיובי-כוזב | ‏נמדד (‏קרה ‏לי) | ‏המעטפת ‏של ‏ה-`pgrep` ‏עצמו ‏מכילה ‏את ‏התבנית. ‏אימות ‏רק ‏ב-`ss -ltnH "sport = :$P"` |
 
 ---
 
@@ -914,6 +1080,11 @@ HTTP 200 | len 11667
   ‏שנאמרו — ‏לפני שאתה עוצר, ‏ודא שהרצת ‏על שרת ‏שהופעל מחדש ‏אחרי השינוי.
 - ‏אתה רוצה להוסיף ‏עמודה, ‏אינדקס ‏או ‏מיגרציה. ‏לא בסלייס הזה.
 - ‏אתה רוצה ‏לחנוק ‏גם ‏את `/api/numbers` ‏או ‏את מסלול ה-UI. ‏מחוץ ל-scope.
+- 🔴 **‏אתה ‏עומד ‏לערוך ‏את `src/hooks.server.ts`** — ‏למשל ‏להוסיף ‏פטור-CSRF ‏ל-`/api/sync`
+  ‏כמו ‏זה ‏שיש ‏ל-`/api/webhook`. **‏עצור.** ‏זה middleware ‏משותף ‏שכל ‏מסלול ‏ה-UI ‏עובר ‏בו,
+  ‏וה-403 ‏שראית ‏הוא ‏התנהגות ‏מתועדת ‏ומכוונת (§9 ‏ש"פ 8). DoD 22 ‏דורש ‏שם diff ‏ריק.
+- ‏אתה ‏עומד ‏לכתוב Worker, `wrangler.toml` ‏עם `[triggers]`, ‏או ‏כל ‏דבר ‏שמתזמן ‏קריאה
+  ‏ל-`/api/sync`. **‏זה ‏סלייס B.** ‏כאן ‏רק ‏האנדפוינט.
 - **`6f64dc3` ‏אינו ‏קיים ‏אצלך** ‏ולא ‏ניתן ‏לגזור ‏את ‏ארבעת ‏הקבצים. ‏עצור — ‏אל ‏תכתוב ‏אותם
   ‏מחדש ‏מהזיכרון; ‏הטסטים ‏שנגזרים ‏איתם ‏הם ‏חצי ‏מהערך.
 - ‏אתה ‏עומד ‏לשנות ‏את **‏גוף** `utils/phone.ts`. ‏לא — §9 ‏ש"פ 2, ‏זו ‏הייתה ‏טעות ‏של r1.
@@ -925,14 +1096,16 @@ HTTP 200 | len 11667
 
 | ‏פרמטר | ‏ניקוד |
 |---|---|
-| ‏אנדפוינטים חדשים + ‏מודול סנכרון חדש | +2 |
+| ‏שלושה ‏אנדפוינטים ‏חדשים + ‏מודול סנכרון חדש | +3 |
 | ‏המנגנון ‏שפקודת-המשימה ‏תיארה ‏הופרך ‏במדידה ⇒ ‏סטייה ‏מתועדת | +2 |
 | ‏תלות ‏בשני ספקים חיים ‏בשער | +1 |
 | ‏כיסוי טסטים ‏באזור ‏נמוך (‏אין טסטים ‏לראוטים) | +1 |
-| TDD ‏מלא ל-`pure/*` ‏+ ‏שער ‏מוקשח ‏ומורץ ‏מראש | -1 |
+| ‏שינוי ‏חתימה ‏של `pullProviders` ‏שנוגע ‏במסלול ה-UI ‏בעקיפין | +1 |
+| TDD ‏מלא ל-`pure/*` ‏+ ‏שער ‏מוקשח ‏ומורץ ‏מראש (34 ‏שורות, ‏אדומות ‏על ‏ה-base) | -1 |
 | ‏אין שינוי סכימה ‏ואין שינוי ממשק | -1 |
 
-**Score**: **6 / 10** → **Tier**: `calev` (light) ‏בסוף הסלייס.
+**Score**: **7 / 10** → **Tier**: `calev` (light) ‏בסוף הסלייס. (8+ ‏היה ‏מחייב `calev-heavy`;
+‏הסלייס ‏נשאר ‏מתחת ‏כי ‏אין UI, ‏אין ‏סכימה, ‏והשער ‏מכסה ‏את ‏כל ‏שלושת ‏האנדפוינטים.)
 **Verifier-phase**: ‏אין. ‏אימות מלא ‏אחרי Commit 4.
 
 ---
@@ -948,6 +1121,9 @@ HTTP 200 | len 11667
 | 5 | ‏מבנה התשובה | `messages` ‏שטוח (‏מה שהשער סופר) + `count`/`total`/`synced`/`fetchedAt`/`errors`. **‏אין `grouped`** — ‏קיבוץ ‏הוא ‏עניין ה-UI, ‏וסוכן ‏רוצה ‏רשימה | ❌ |
 | 6 | ‏ברירת מחדל ל-`limit` | 100 | ❌ |
 | 7 | ‏האם `/api/numbers` ‏מסנכרן | ‏לא. ‏הוא ‏שואל ‏על מספרים, ‏לא ‏על הודעות | ❌ |
+| 8 | ‏ה-403 ‏של ‏ה-CSRF ‏על `POST /api/sync` — ‏לפטור ‏או ‏להשאיר | **‏להשאיר ‏ולתעד.** ‏ראה ‏למטה | ❌ |
+| 9 | ‏האם `syncNow` ‏מחדש ‏את ‏חותמת ‏החנק | **‏כן.** ‏ראה ‏למטה | ❌ |
+| 10 | ‏מבנה ‏התשובה ‏של `/api/sync` | `{ inserted, fetchedAt, errors }`. ‏בלי `synced` — ‏הוא ‏תמיד `true` ‏שם ‏ולכן ‏חסר ‏מידע; ‏בלי `messages` — ‏מי ‏שרוצה ‏הודעות ‏קורא ל-`/api/messages` | ❌ |
 
 ### ‏ש"פ 1 — ‏למה ‏לא ‏"‏ה-TTL ‏עצמו הוא החנק"‏ (‏הקריאה החשובה ביותר בבריף)
 
@@ -1055,6 +1231,49 @@ r1 ‏קבע `formatPhone = toLocalPhone(p) || p` ("‏מקור-אמת ‏אחד
 `groupMessagesByPhone` ‏מקבץ ‏לפי `destination` (‏תמיד ‏מספרי, ‏תמיד `972…`) ‏ולכן ‏לא ‏היה
 ‏נפגע ‏גם ‏מה-delegate — ‏הפגיעה ‏הייתה ‏ב-`source` ‏שמוצג. ‏זו ‏הסיבה ‏ש-DoD 9 ‏לבדו ‏לא ‏היה
 ‏מספיק, ‏ושהטסט ‏של ‏נקודה 2 ‏הוא ‏ההגנה ‏האמיתית.
+
+---
+
+### ‏ש"פ 8 — ‏למה ‏ה-403 ‏של ‏ה-CSRF ‏נשאר, ‏למרות ‏שהוא ‏חוסם ‏אנדפוינט M2M
+
+**‏המדידה ‏קודם** (‏עובדה 16, ‏ארבעה `curl` ‏על ‏ה-base):
+
+```
+POST /api/sync ‏בלי Origin                      → 404   (‏מגיע ‏לראוטינג)
+POST /api/sync  Origin: https://evil.example   → 403   ← ‏נחסם ‏ב-hook
+POST /api/sync  Origin: http://localhost:5273  → 404   (‏מגיע ‏לראוטינג)
+GET  /api/messages  Origin: https://evil.example → 404 (CSRF ‏לא ‏חל ‏על GET)
+```
+
+‏המקור: `hooks.server.ts:19-24`. ‏הפטור ‏היחיד ‏שם ‏הוא ‏ל-`/api/webhook` (‏שורה 13).
+
+**‏למה ‏לא ‏להוסיף ‏פטור ‏גם ‏ל-`/api/sync`:**
+
+| ‏שיקול | ‏המשמעות |
+|---|---|
+| ‏מי ‏באמת ‏יקרא ‏לאנדפוינט | Worker ‏מתוזמן ‏או `curl` — **‏שניהם ‏אינם ‏שולחים `Origin`** ⇒ ‏אין ‏בעיה ‏אמיתית ‏לפתור |
+| ‏מה ‏עולה ‏פטור | ‏עריכת middleware ‏שכל ‏מסלול ‏ה-UI ‏עובר ‏בו, ‏בסלייס ‏ש-§2 ‏שלו ‏אוסר ‏לגעת ‏ב-UI |
+| ‏האם ‏זה ‏מחליש ‏אבטחה | ‏להפך: ‏השארתו ‏מוסיפה ‏שכבה. ‏דפדפן ‏ממקור ‏זר ‏לא ‏יכול ‏לצרף `X-API-Key` ‏בלי preflight ‏של CORS ‏שאיננו ‏עונים ‏עליו — ‏אבל ‏אין ‏סיבה ‏לוותר ‏על ‏החגורה |
+| ‏מתי ‏זה ‏כן ‏יידרש | ‏אם ‏אי-פעם ‏ייבנה UI ‏ממקור ‏אחר ‏שקורא ‏לאנדפוינט. **‏לא ‏קיים, ‏ולא ‏בסלייס ‏הזה** |
+
+**‏מה ‏שכן ‏נדרש**: ‏שסלייס B ‏יֵדע ‏זאת. ‏ה-Worker ‏שם ‏חייב ‏לקרוא ‏**‏בלי** `Origin`, ‏או ‏עם
+`Origin` ‏זהה ‏למקור ‏האתר. ‏זו ‏השורה ‏שתחסוך ‏שם ‏שעה ‏של ‏דיבוג ‏מול 403 ‏מסתורי.
+
+### ‏ש"פ 9 — ‏למה `syncNow` ‏מתעלם ‏מהחותמת ‏אבל ‏כן ‏כותב ‏אותה
+
+‏שתי ‏פעולות ‏נפרדות, ‏ובלבול ‏ביניהן ‏הוא ‏באג ‏עדין:
+
+| | `syncThrottled` (GET /api/messages) | `syncNow` (POST /api/sync) |
+|---|---|---|
+| **‏קורא** ‏את `sync:last` | ✅ ‏וזו ‏ההחלטה | ❌ **‏אף ‏פעם** |
+| **‏כותב** ‏את `sync:last` ‏אחרי ‏משיכה | ✅ | ✅ **‏גם ‏הוא** |
+
+‏למה ‏לכתוב: `syncNow` ‏באמת ‏משך ‏מהספקים ‏זה ‏עתה. `GET /api/messages` ‏שיגיע ‏שנייה ‏אחריו
+‏**‏צודק** ‏כשהוא ‏נחנק — ‏הנתונים ‏טריים, ‏ומשיכה ‏נוספת ‏רק ‏מציפה ‏את ‏ימות. ‏זו ‏בדיוק ‏המטרה
+‏שפקודת-המשימה §1 ‏מנסחת. ‏הימנעות ‏מכתיבה ‏הייתה ‏גורמת ‏ל-cron ‏להכפיל ‏את ‏עומס ‏המשיכות.
+
+‏למה ‏זה ‏לא ‏מרעיל ‏את ‏השער: ‏סעיף 7 (sync) ‏רץ **‏אחרון**, ‏אחרי ‏סעיף 6 (‏החנק). ‏מי ‏שיזיז
+‏אותו ‏למעלה ‏ישבור ‏את ‏מדידת ‏החנק ‏ויחשוב ‏שמצא ‏באג ‏בקוד.
 
 ---
 
