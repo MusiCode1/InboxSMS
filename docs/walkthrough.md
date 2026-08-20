@@ -1,5 +1,44 @@
 # InboxSMS - יומן פיתוח
 
+## 2026-08-20 17:45
+
+### סלייס `d1-migration-dedup` — Commit 4 + סיכום DoD מלא
+
+`.env.example` הושלם ב-4 המשתנים החסרים (ערכי-דמה בלבד). כל 12 שורות ה-DoD (§5 בבריף) עברו, כולל ארבע המוטציות.
+
+#### מה בוצע?
+
+- **`.env.example`**: `YEMOT_API_KEY` · `ZADARMA_KEY` · `ZADARMA_SECRET` · `ZADARMA_ALLOWED_IPS` (מאומת מול קוד: `grep -rhoE "env\.[A-Z_]+" src/` — בדיוק 4 המשתנים החסרים; `SMS_INBOX`/`VERCEL` מסופקים ע"י הפלטפורמה, בצדק לא ברשימה).
+
+#### סיכום DoD (§5) — כל 12 שורות, פלט אמיתי
+
+| # | בדיקה | תוצאה |
+|---|---|---|
+| 1 | שער ירוק | `GATE: PASS`, exit 0, כל 8 השורות ✅ |
+| 2א | מוטציה: ביטול הדדופ (d1.ts → INSERT OR IGNORE פשוט) | רק שורה 3 נפלה (`rows(T)→2`); 1,2,4,5,6,7,8 ירוקות ✅ |
+| 2ב | מוטציה: הסרת `destination` מ-DEDUP_COLUMNS | רק שורה 7 נפלה (`rows(T4)→1` במקום 2) ✅ |
+| 2ג | מוטציה: הסרת `source` מ-DEDUP_COLUMNS | רק שורה 6 נפלה (`rows(T3)→1` במקום 2) ✅ |
+| 2ד | מוטציה: הסרת `message` מ-DEDUP_COLUMNS | שורות 5,6,7 נפלו — שורה 5 המפילה העיקרית (`rows(T2)→0`) ✅ |
+| 3 | מיגרציה בת-הרצה-חוזרת | `d1 execute --file` ×2: לפני התיקון 1st=0/2nd=1 (SQLITE_ERROR); אחרי 1st=0/2nd=0 ✅ |
+| 4 | typecheck | `npm run check` → 0 errors and 0 warnings ✅ |
+| 5 | יוניט | `npm run test:unit` → 8/8 ✅ |
+| 6 | build | `fnm use 22 && npm run build` → exit 0 ✅ |
+| 7 | רגרסיה echo/404 | `?zd_echo=abc` → 200 `abc`; `POST /nosuch` → 404 ✅ |
+| 8 | אי-רגרסיה בימות | `grep -c 'NOT EXISTS' d1.ts` → `1` (בדיוק); טסט 7 ירוק ✅ |
+| 9 | פריוויו חי (UI) | נשלחה אותה הודעה פעמיים (webhook אמיתי, חתימה אמיתית), נוקה, התחברות אמיתית (Playwright + `.env` CLIENT_USERNAME/PASSWORD) — badge = **1**, לא 2. צילום: `/tmp/d1-migration-dedup/phase-dod9.png` ✅ |
+| 10 | אין `--remote` חדש בקוד | `git diff ...HEAD -- . ':(exclude)README.md' ':(exclude)docs/' \| grep -- '--remote'` → `OK` ✅ |
+| 11 | אין דליפת סוד | נבדק פרוגרמטית: כל הערכים ב-`.env` האמיתי הושוו מול `git diff integration/run-d1-migration-dedup...HEAD` — 0 דלפו ✅ |
+| 12 | אין צרכן-גוף שני | `grep -c 'request.clone()' zadarma.ts` → `0` ✅ |
+
+כל 12 השורות ירוקות. §5ב (מה ה-DoD אינו טוען) נשמר כלשונו — לא נטען ששרשרת הספק האמיתית עובדת, לא נטען שהייצור תוקן, לא נטען ש-MockDB מכוסה ע"י השער.
+
+#### סיכום סלייס
+
+- **5 commits**: Commit 0 (מיגרציה בת-הרצה-חוזרת) · Commit 1 (הקשחת שער) · Commit 2 (POST פגום אינו 500) · Commit 3 (דדופ מבוסס-תוכן, TDD) · Commit 4 (env.example + walkthrough).
+- **8 טסטי-יחידה חדשים** (`mock.test.ts`), כולם ירוקים.
+- **שער אמת** (`dev/gate-webhook.sh`) — 8 שורות, PASS, ואומת תחת 4 מוטציות שכל אחת מפילה בדיוק את השורות שהובטחו.
+- **לא נוגע**: `insertMessages` (מסלול ימות), `UNIQUE(source, receive_date, provider)`, ייצור (`--remote`), שליחת SMS אמיתית.
+
 ## 2026-08-20 17:10
 
 ### סלייס `d1-migration-dedup` — Commit 3: דדופ מבוסס-תוכן, במסלול ה-webhook בלבד
