@@ -13,7 +13,8 @@
     "lint": "prettier --check . && eslint .",
     "deploy:cloudflare": "vite build && wrangler pages deploy",
     "deploy:cloudflare-secrets": "wrangler pages secret bulk .env",
-    "db:migrate:local": "wrangler d1 migrations apply sms-inbox-db --local"
+    "db:migrate:local": "wrangler d1 migrations apply sms-inbox-db --local",
+    "test:unit": "node --test \"src/**/*.test.ts\""
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260312.1",

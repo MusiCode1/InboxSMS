@@ -1,5 +1,58 @@
 # InboxSMS - יומן פיתוח
 
+## 2026-08-20 17:10
+
+### סלייס `d1-migration-dedup` — Commit 3: דדופ מבוסס-תוכן, במסלול ה-webhook בלבד
+
+לב הסלייס. **הפרדיקט נכנס ל-`insertMessage` (יחיד) בלבד** — `insertMessages` (רבים, מסלול ימות) לא נגע ונשאר בדיוק כפי שהוא. TDD: הטסטים נכתבו קודם ואומתו כאדומים על הקוד הישן (fact 7), רק אחר כך יושם הקוד.
+
+#### מה בוצע?
+
+- **קובץ חדש `src/lib/server/db/dedup.ts`** — מקור-אמת יחיד: `DEDUP_COLUMNS = ['provider','source','destination','message']`, `DEDUP_WINDOW_MS = 10*60*1000`, `dedupTuple()`, `dedupCutoff()`.
+- **`src/lib/server/db/d1.ts`** — constructor הוחלף ל-field מפורש (parameter property נדחית ע"י type-stripping של Node). `insertMessage` בנוי מ-`DEDUP_COLUMNS`: `INSERT OR IGNORE ... SELECT ... WHERE NOT EXISTS (...)`. **`insertMessages` לא נגע** — עדיין `INSERT OR IGNORE` פשוט בלבד.
+- **`src/lib/server/db/mock.ts`** — נכתב מחדש: `insertMessage` מוסיף דדופ-תוכן בתוך חלון **בנוסף** ל-`violatesUnique` (מקביל ל-UNIQUE של D1); `insertMessages` נשאר עם `violatesUnique` בלבד, **אינו קורא ל-`insertMessage`**.
+- **קובץ חדש `src/lib/server/db/mock.test.ts`** — 8 מקרי-חובה (1-6 דדופ-תוכן, 7 אי-רגרסיה בימות — הטסט הקריטי, 8 סמנטיקת UNIQUE בייבוא-אצווה).
+- **`tsconfig.json`** — `allowImportingTsExtensions: true`. **`package.json`** — `test:unit`. כל היבוא מ-`dedup.ts`/`mock.ts` **עם סיומת `.ts`** (בלעדיה `ERR_MODULE_NOT_FOUND` בשתי גרסאות Node).
+- **`src/lib/server/providers/zadarma.ts`** — שורת גילוי `resultKeys: Object.keys(result)` ב-`apiLogger.info` (שמות שדות בלבד, לא ערכים).
+
+#### בדיקות — פלט מלא, הודבק כלשונו
+
+**TDD — RED לפני המימוש** (על `mock.ts` הישן, אחרי כתיבת הטסטים):
+```
+not ok 1 - ...receive_date שונה בשנייה... : 2 !== 1
+not ok 2 - ...טקסט שונה... : 1 !== 2
+not ok 4 - ...יעד שונה... : 1 !== 2
+# tests 8 · pass 5 · fail 3
+```
+
+**GREEN אחרי המימוש**:
+```
+$ npm run test:unit
+# tests 8
+# pass 8
+# fail 0
+```
+
+**gate — PASS**:
+```
+$ GATE_PORT=5273 ./dev/gate-webhook.sh
+--- שורה 1 --- POST #1 → HTTP 200 · rows(T) → 1
+--- שורה 3 --- POST #2 → HTTP 200 · rows(T) → 1
+--- שורה 4 --- POST json → HTTP 400
+--- שורה 5 --- rows(T2) → 1
+--- שורה 6 --- rows(T3) → 2
+--- שורה 7 --- rows(T4) → 2
+--- שורה 8 --- POST notjson → HTTP 200 · rows_total לפני=6 אחרי=6
+GATE: PASS
+exit=0
+```
+
+`npm run check` → 0 errors and 0 warnings. `npm run build` → exit 0 (Node 22). `grep -c 'NOT EXISTS' src/lib/server/db/d1.ts` → `1`.
+
+#### הערות
+
+- `npm run lint` (prettier --check) עדיין נכשל על קבצים שכבר היו בדריפט לפני הסלייס (`d1.ts`, `mock.ts`, `types.ts`, `zadarma.ts`, `+server.ts`, `package.json` — מדדתי מול ה-base, כולם כבר לא-תואמים-prettier לפני שנגעתי בהם: הפרויקט דורש `useTabs: true` אך הקבצים כתובים ברווחים). לא הרצתי `prettier --write` עליהם — זה היה יוצר diff עצום שלא קשור לסלייס ומערבב formatting עם פיצ'ר, בדיוק כמו סחיפת ה-`package-lock.json` שתועדה מראש. שני הקבצים החדשים לגמרי (`dedup.ts`, `mock.test.ts`) כן פורמטו עם prettier כי אין להם baseline קודם לשמר.
+
 ## 2026-08-20 16:35
 
 ### סלייס `d1-migration-dedup` — Commit 2: POST פגום אינו 500

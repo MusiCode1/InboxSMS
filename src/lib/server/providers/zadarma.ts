@@ -166,7 +166,7 @@ export class ZadarmaProvider implements WebhookProvider {
             return null;
         }
 
-        apiLogger.info({ callerId, callerDid }, 'Zadarma: הודעת SMS חדשה');
+        apiLogger.info({ callerId, callerDid, resultKeys: Object.keys(result) }, 'Zadarma: הודעת SMS חדשה');
 
         return {
             message: text,
