@@ -1,8 +1,10 @@
 import type { Message, StoredMessage } from '$lib/types';
 import type { MessageStore } from './types';
+import { DEDUP_COLUMNS, dedupCutoff, dedupTuple } from './dedup.ts';
 
 export class D1MessageStore implements MessageStore {
-    constructor(private db: D1Database) {}
+    private db: D1Database;
+    constructor(db: D1Database) { this.db = db; }
 
     async getAllMessages(): Promise<StoredMessage[]> {
         const { results } = await this.db
@@ -12,11 +14,15 @@ export class D1MessageStore implements MessageStore {
     }
 
     async insertMessage(message: Message, provider: string): Promise<void> {
-        await this.db
-            .prepare(
-                'INSERT OR IGNORE INTO messages (message, source, destination, receive_date, provider) VALUES (?, ?, ?, ?, ?)'
-            )
-            .bind(message.message, message.source, message.destination, message.receive_date, provider)
+        const where = DEDUP_COLUMNS.map((c) => `${c} = ?`).join(' AND ');
+        const sql =
+            'INSERT OR IGNORE INTO messages (message, source, destination, receive_date, provider) ' +
+            'SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (' +
+            `SELECT 1 FROM messages WHERE ${where} AND receive_date >= ?)`;
+        const t = dedupTuple(message, provider);
+        await this.db.prepare(sql)
+            .bind(message.message, message.source, message.destination, message.receive_date, provider,
+                  ...DEDUP_COLUMNS.map((c) => t[c]), dedupCutoff())
             .run();
     }
 

@@ -1,5 +1,233 @@
 # InboxSMS - יומן פיתוח
 
+## 2026-08-20 17:45
+
+### סלייס `d1-migration-dedup` — Commit 4 + סיכום DoD מלא
+
+`.env.example` הושלם ב-4 המשתנים החסרים (ערכי-דמה בלבד). כל 12 שורות ה-DoD (§5 בבריף) עברו, כולל ארבע המוטציות.
+
+#### מה בוצע?
+
+- **`.env.example`**: `YEMOT_API_KEY` · `ZADARMA_KEY` · `ZADARMA_SECRET` · `ZADARMA_ALLOWED_IPS` (מאומת מול קוד: `grep -rhoE "env\.[A-Z_]+" src/` — בדיוק 4 המשתנים החסרים; `SMS_INBOX`/`VERCEL` מסופקים ע"י הפלטפורמה, בצדק לא ברשימה).
+
+#### סיכום DoD (§5) — כל 12 שורות, פלט אמיתי
+
+| # | בדיקה | תוצאה |
+|---|---|---|
+| 1 | שער ירוק | `GATE: PASS`, exit 0, כל 8 השורות ✅ |
+| 2א | מוטציה: ביטול הדדופ (d1.ts → INSERT OR IGNORE פשוט) | רק שורה 3 נפלה (`rows(T)→2`); 1,2,4,5,6,7,8 ירוקות ✅ |
+| 2ב | מוטציה: הסרת `destination` מ-DEDUP_COLUMNS | רק שורה 7 נפלה (`rows(T4)→1` במקום 2) ✅ |
+| 2ג | מוטציה: הסרת `source` מ-DEDUP_COLUMNS | רק שורה 6 נפלה (`rows(T3)→1` במקום 2) ✅ |
+| 2ד | מוטציה: הסרת `message` מ-DEDUP_COLUMNS | שורות 5,6,7 נפלו — שורה 5 המפילה העיקרית (`rows(T2)→0`) ✅ |
+| 3 | מיגרציה בת-הרצה-חוזרת | `d1 execute --file` ×2: לפני התיקון 1st=0/2nd=1 (SQLITE_ERROR); אחרי 1st=0/2nd=0 ✅ |
+| 4 | typecheck | `npm run check` → 0 errors and 0 warnings ✅ |
+| 5 | יוניט | `npm run test:unit` → 8/8 ✅ |
+| 6 | build | `fnm use 22 && npm run build` → exit 0 ✅ |
+| 7 | רגרסיה echo/404 | `?zd_echo=abc` → 200 `abc`; `POST /nosuch` → 404 ✅ |
+| 8 | אי-רגרסיה בימות | `grep -c 'NOT EXISTS' d1.ts` → `1` (בדיוק); טסט 7 ירוק ✅ |
+| 9 | פריוויו חי (UI) | נשלחה אותה הודעה פעמיים (webhook אמיתי, חתימה אמיתית), נוקה, התחברות אמיתית (Playwright + `.env` CLIENT_USERNAME/PASSWORD) — badge = **1**, לא 2. צילום: `/tmp/d1-migration-dedup/phase-dod9.png` ✅ |
+| 10 | אין `--remote` חדש בקוד | `git diff ...HEAD -- . ':(exclude)README.md' ':(exclude)docs/' \| grep -- '--remote'` → `OK` ✅ |
+| 11 | אין דליפת סוד | נבדק פרוגרמטית: כל הערכים ב-`.env` האמיתי הושוו מול `git diff integration/run-d1-migration-dedup...HEAD` — 0 דלפו ✅ |
+| 12 | אין צרכן-גוף שני | `grep -c 'request.clone()' zadarma.ts` → `0` ✅ |
+
+כל 12 השורות ירוקות. §5ב (מה ה-DoD אינו טוען) נשמר כלשונו — לא נטען ששרשרת הספק האמיתית עובדת, לא נטען שהייצור תוקן, לא נטען ש-MockDB מכוסה ע"י השער.
+
+#### סיכום סלייס
+
+- **5 commits**: Commit 0 (מיגרציה בת-הרצה-חוזרת) · Commit 1 (הקשחת שער) · Commit 2 (POST פגום אינו 500) · Commit 3 (דדופ מבוסס-תוכן, TDD) · Commit 4 (env.example + walkthrough).
+- **8 טסטי-יחידה חדשים** (`mock.test.ts`), כולם ירוקים.
+- **שער אמת** (`dev/gate-webhook.sh`) — 8 שורות, PASS, ואומת תחת 4 מוטציות שכל אחת מפילה בדיוק את השורות שהובטחו.
+- **לא נוגע**: `insertMessages` (מסלול ימות), `UNIQUE(source, receive_date, provider)`, ייצור (`--remote`), שליחת SMS אמיתית.
+
+## 2026-08-20 17:10
+
+### סלייס `d1-migration-dedup` — Commit 3: דדופ מבוסס-תוכן, במסלול ה-webhook בלבד
+
+לב הסלייס. **הפרדיקט נכנס ל-`insertMessage` (יחיד) בלבד** — `insertMessages` (רבים, מסלול ימות) לא נגע ונשאר בדיוק כפי שהוא. TDD: הטסטים נכתבו קודם ואומתו כאדומים על הקוד הישן (fact 7), רק אחר כך יושם הקוד.
+
+#### מה בוצע?
+
+- **קובץ חדש `src/lib/server/db/dedup.ts`** — מקור-אמת יחיד: `DEDUP_COLUMNS = ['provider','source','destination','message']`, `DEDUP_WINDOW_MS = 10*60*1000`, `dedupTuple()`, `dedupCutoff()`.
+- **`src/lib/server/db/d1.ts`** — constructor הוחלף ל-field מפורש (parameter property נדחית ע"י type-stripping של Node). `insertMessage` בנוי מ-`DEDUP_COLUMNS`: `INSERT OR IGNORE ... SELECT ... WHERE NOT EXISTS (...)`. **`insertMessages` לא נגע** — עדיין `INSERT OR IGNORE` פשוט בלבד.
+- **`src/lib/server/db/mock.ts`** — נכתב מחדש: `insertMessage` מוסיף דדופ-תוכן בתוך חלון **בנוסף** ל-`violatesUnique` (מקביל ל-UNIQUE של D1); `insertMessages` נשאר עם `violatesUnique` בלבד, **אינו קורא ל-`insertMessage`**.
+- **קובץ חדש `src/lib/server/db/mock.test.ts`** — 8 מקרי-חובה (1-6 דדופ-תוכן, 7 אי-רגרסיה בימות — הטסט הקריטי, 8 סמנטיקת UNIQUE בייבוא-אצווה).
+- **`tsconfig.json`** — `allowImportingTsExtensions: true`. **`package.json`** — `test:unit`. כל היבוא מ-`dedup.ts`/`mock.ts` **עם סיומת `.ts`** (בלעדיה `ERR_MODULE_NOT_FOUND` בשתי גרסאות Node).
+- **`src/lib/server/providers/zadarma.ts`** — שורת גילוי `resultKeys: Object.keys(result)` ב-`apiLogger.info` (שמות שדות בלבד, לא ערכים).
+
+#### בדיקות — פלט מלא, הודבק כלשונו
+
+**TDD — RED לפני המימוש** (על `mock.ts` הישן, אחרי כתיבת הטסטים):
+```
+not ok 1 - ...receive_date שונה בשנייה... : 2 !== 1
+not ok 2 - ...טקסט שונה... : 1 !== 2
+not ok 4 - ...יעד שונה... : 1 !== 2
+# tests 8 · pass 5 · fail 3
+```
+
+**GREEN אחרי המימוש**:
+```
+$ npm run test:unit
+# tests 8
+# pass 8
+# fail 0
+```
+
+**gate — PASS**:
+```
+$ GATE_PORT=5273 ./dev/gate-webhook.sh
+--- שורה 1 --- POST #1 → HTTP 200 · rows(T) → 1
+--- שורה 3 --- POST #2 → HTTP 200 · rows(T) → 1
+--- שורה 4 --- POST json → HTTP 400
+--- שורה 5 --- rows(T2) → 1
+--- שורה 6 --- rows(T3) → 2
+--- שורה 7 --- rows(T4) → 2
+--- שורה 8 --- POST notjson → HTTP 200 · rows_total לפני=6 אחרי=6
+GATE: PASS
+exit=0
+```
+
+`npm run check` → 0 errors and 0 warnings. `npm run build` → exit 0 (Node 22). `grep -c 'NOT EXISTS' src/lib/server/db/d1.ts` → `1`.
+
+#### הערות
+
+- `npm run lint` (prettier --check) עדיין נכשל על קבצים שכבר היו בדריפט לפני הסלייס (`d1.ts`, `mock.ts`, `types.ts`, `zadarma.ts`, `+server.ts`, `package.json` — מדדתי מול ה-base, כולם כבר לא-תואמים-prettier לפני שנגעתי בהם: הפרויקט דורש `useTabs: true` אך הקבצים כתובים ברווחים). לא הרצתי `prettier --write` עליהם — זה היה יוצר diff עצום שלא קשור לסלייס ומערבב formatting עם פיצ'ר, בדיוק כמו סחיפת ה-`package-lock.json` שתועדה מראש. שני הקבצים החדשים לגמרי (`dedup.ts`, `mock.test.ts`) כן פורמטו עם prettier כי אין להם baseline קודם לשמר.
+
+## 2026-08-20 16:35
+
+### סלייס `d1-migration-dedup` — Commit 2: POST פגום אינו 500
+
+`FormData` נפרס פעם אחת ב-route ומועבר כפרמטר לשלוש מתודות `WebhookProvider`, במקום ש-`zadarma.ts` יקרא `request.clone().formData()` שלוש פעמים. `JSON.parse` על שדה `result` מוגן ב-try/catch.
+
+#### מה בוצע?
+
+- `src/lib/server/providers/types.ts` — `verifyWebhook`/`parseWebhook`/`handleEcho` מקבלים `form: FormData`. `verifyWebhook` השאיר את `request` (משמש ל-`X-Forwarded-For` ול-`Signature`).
+- `src/routes/api/webhook/[provider]/+server.ts` — `await request.formData()` פעם אחת אחרי בדיקת provider, לפני `handleEcho`; כשל פרסור ⇒ 400 מנומק (`Bad Request: expected form-encoded body`).
+- `src/lib/server/providers/zadarma.ts` — הוסרו שלוש קריאות `request.clone().formData()`; `JSON.parse(resultRaw)` עטוף ב-try/catch ⇒ `null` (200) במקום זריקה (500); הטיפוס של `result` הוחלף מ-`any` משתמע ל-`{ text?, caller_id?, caller_did? }`; הוסר `headers` המת מהלוג.
+
+#### בדיקה — פלט מלא, הודבק כלשונו
+
+```
+$ curl -X POST -H 'Content-Type: application/json' -d '{"x":1}' .../api/webhook/zadarma   → 400
+$ curl -X POST .../api/webhook/zadarma (ריק)                                              → 400
+$ curl -X POST -F event=SMS -F result=notjson .../api/webhook/zadarma                     → 200 (היה 500)
+$ curl "http://localhost:5273/api/webhook/zadarma?zd_echo=abc"                            → abc, 200 (רגרסיה תקינה)
+$ curl -X POST .../api/webhook/nosuch                                                     → 404 (רגרסיה תקינה)
+$ npm run check                                                                            → 0 errors and 0 warnings
+```
+
+```
+$ GATE_PORT=5273 ./dev/gate-webhook.sh
+--- שורה 4: POST שאינו form-encoded --- POST json → HTTP 400   (דרוש 400)  ✅
+--- שורה 8: form עם result פגום אינו 500 --- POST notjson → HTTP 200 · rows_total לפני=7 אחרי=7   ✅
+GATE: FAIL (שורה 3 עדיין אדומה — הדדופ עוד לא הוטמע, כצפוי)
+```
+
+`grep -c 'request.clone()' src/lib/server/providers/zadarma.ts` → `0`.
+
+## 2026-08-20 16:20
+
+### סלייס `d1-migration-dedup` — Commit 1: הקשחת השער (עדיין אדום, אבל אדום מדויק)
+
+`dev/gate-webhook.sh` הורחב ל-8 שורות-שער. **אין כאן תיקון מוצר** — השער נשאר FAIL בכוונה, בסוף ה-commit הזה, כדי לבודד את הרעש הסביבתי (סוד/פורט/שרת-לא-זמין) לפני שנוגעים בבאג עצמו.
+
+#### מה בוצע?
+
+1. **טעינת סוד מעוגנת לשורש הריפו** (`$ROOT/.env`, לא CWD, לא `dev/`).
+2. **הכנה דטרמיניסטית**: `npm run db:migrate:local` + מחיקת שורות `gate probe%` לפני שורה 1. כישלון → `GATE: ERROR` exit 2.
+3. **בדיקת השגה מוקדמת** ל-`?zd_echo=ping`, וגם בתוך כל `post()`: קוד שאינו 3 ספרות או `000` → `GATE: ERROR` exit 2 (לא FAIL).
+4. **`rows()` ממוקדת לפי טקסט-probe**, מוטמע ב-`--command` (לא `?` — נדחה ע"י wrangler ללא bindings).
+5. **`rows_total()` גלובלית** — נדגמת מיד לפני/אחרי POST של שורה 8; חייבות להיות שוות.
+6. **שורה 4** — POST לא-form ⇒ דרוש 400.
+7. **שורות 5-7** — מטריצת דדופ מול D1 אמיתי, עם טקסט-probe נפרד לכל שורה (T2/T3/T4) כדי שהספירות בלתי-תלויות (לא מצטבר כמו בגרסת r2 שנפסלה).
+8. **שורה 8** — form עם `result` פגום ⇒ דרוש 200 בלי שורה חדשה.
+
+#### בדיקה — פלט מלא, הודבק כלשונו
+
+```
+$ GATE_PORT=5273 ./dev/gate-webhook.sh ; echo "exit=$?"
+ZADARMA_SECRET length: 20
+--- שורה 1: webhook חתום נקלט ---
+    POST #1 → HTTP 200   (דרוש 200)
+    rows(T) → 1        (דרוש 1)
+--- שורה 3: מסירה חוזרת אינה מכפילה ---
+    POST #2 → HTTP 200 · rows(T) → 2   (דרוש 200 ו-1)
+--- שורה 4: POST שאינו form-encoded ---
+    POST json → HTTP 500   (דרוש 400)
+--- שורה 5: message משתתף בפרדיקט ---
+    rows(T2) → 1   (דרוש 1)
+--- שורה 6: source משתתף בפרדיקט ---
+    rows(T3) → 2   (דרוש 2)
+--- שורה 7: destination משתתף בפרדיקט ---
+    rows(T4) → 2   (דרוש 2)
+--- שורה 8: form עם result פגום אינו 500 ---
+    POST notjson → HTTP 500 · rows_total לפני=7 אחרי=7   (דרוש 200 ושוויון)
+GATE: FAIL
+exit=1
+```
+
+תואם בדיוק את הצפי בבריף: שורות 1,2 ✅ · שורה 3 ❌ (`rows(T) → 2`) · שורה 4 ❌ (500) · שורות 5,6,7 ✅ · שורה 8 ❌ (500, בלי שורה חדשה — `rows_total` שווה) · `GATE: FAIL`, exit 1.
+
+`npm run check`: `0 errors and 0 warnings`.
+
+## 2026-08-20 16:04
+
+### סלייס `d1-migration-dedup` — Commit 0: מנגנון סכימה בר-הרצה-חוזרת
+
+מיגרציית `0001` הפכה לבטוחה להרצה חוזרת גם על מסד שהטבלה בו נוצרה מחוץ ל-`d1_migrations`. **לא מתקן ייצור** — מתקן את זה הרצת המיגרציה, פעולה של המשתמשת.
+
+#### מה בוצע?
+
+**1. `migrations/0001_create_messages.sql`**
+
+- `CREATE INDEX` → `CREATE INDEX IF NOT EXISTS idx_messages_receive_date` (שורה אחרונה בלבד; `UNIQUE(...)` לא נגע).
+
+**2. `package.json`**
+
+- script חדש: `"db:migrate:local": "wrangler d1 migrations apply sms-inbox-db --local"`. אין script ל-`--remote`.
+
+**3. `README.md`**
+
+- סעיף חדש `## מיגרציות D1` אחרי `## הוראות הרצה`: פקודת פיתוח (`npm run db:migrate:local`) + פקודת ייצור כטקסט בלבד עם אזהרה מפורשת שזו פעולת בעל-החשבון.
+
+#### בדיקות — הודבקו כלשונן
+
+**(א) שער-אמת — `d1 execute --file` פעמיים, לפני התיקון (אדום מדויק):**
+```
+--- RUN 1 (before fix) ---
+🚣 2 commands executed successfully.
+1st=0
+--- RUN 2 (before fix) ---
+✘ [ERROR] index idx_messages_receive_date already exists: SQLITE_ERROR
+2nd=1
+```
+
+**(א) אחרי התיקון (ירוק):**
+```
+--- RUN 1 (after fix) ---
+🚣 2 commands executed successfully.
+1st=0
+--- RUN 2 (after fix) ---
+🚣 2 commands executed successfully.
+2nd=0
+```
+
+**(ב) בדיקת-עשן בלבד — אינה ראיה לתיקון (עוברת גם לפני התיקון, ראה עובדה 15 בבריף):**
+```
+$ npm run db:migrate:local && npm run db:migrate:local
+🚣 3 commands executed successfully. (ריצה 1)
+✅ No migrations to apply! (ריצה 2)
+smoke ok
+$ npx wrangler d1 migrations list sms-inbox-db --local
+✅ No migrations to apply!
+```
+
+**`npm run check`**: `svelte-check found 0 errors and 0 warnings`.
+
+#### הערות
+
+- `npm run lint` מציג 37 קבצי prettier drift שקדמו לסלייס (נבדק מול baseline לפני שינוי — אותם 37 קבצים). לא נוגע בהם.
+- `package-lock.json` נושא סחיפה ידועה שקדמה לסלייס (`baseline-browser-mapping` + `caniuse-lite`), מתועדת בבריף §0. לא תוקנה, לא עורבבה בקומיט זה.
+
 ## 2026-03-14 01:00
 
 ### אינטגרציית Zadarma API, אימות webhook, ותצוגה לפי מספרי טלפון

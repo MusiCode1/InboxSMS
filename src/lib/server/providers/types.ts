@@ -6,7 +6,7 @@ export interface SmsProvider {
 }
 
 export interface WebhookProvider extends SmsProvider {
-    verifyWebhook(request: Request, clientIP: string): Promise<boolean>;
-    parseWebhook(request: Request): Promise<Message | null>;
-    handleEcho(request: Request): Promise<Response | null>;
+    verifyWebhook(request: Request, clientIP: string, form: FormData): Promise<boolean>;
+    parseWebhook(form: FormData): Promise<Message | null>;
+    handleEcho(form: FormData): Promise<Response | null>;
 }

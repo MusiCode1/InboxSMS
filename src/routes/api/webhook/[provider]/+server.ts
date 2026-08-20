@@ -26,13 +26,24 @@ export const POST: RequestHandler = async ({ request, params, getClientAddress }
         return new Response('Not Found', { status: 404 });
     }
 
+    let form: FormData;
+    try {
+        form = await request.formData();
+    } catch {
+        apiLogger.warn(
+            { provider: params.provider, contentType: request.headers.get('content-type') },
+            'webhook: גוף הבקשה אינו form-encoded'
+        );
+        return new Response('Bad Request: expected form-encoded body', { status: 400 });
+    }
+
     // בדיקת echo (אימות endpoint)
-    const echoResponse = await provider.handleEcho(request);
+    const echoResponse = await provider.handleEcho(form);
     if (echoResponse) return echoResponse;
 
     // אימות (IP + חתימה)
     const clientIP = getClientAddress();
-    const valid = await provider.verifyWebhook(request, clientIP);
+    const valid = await provider.verifyWebhook(request, clientIP, form);
     if (!valid) {
         apiLogger.warn('webhook verification failed', {
             provider: params.provider,
@@ -42,7 +53,7 @@ export const POST: RequestHandler = async ({ request, params, getClientAddress }
     }
 
     // פרסור הודעה
-    const message = await provider.parseWebhook(request);
+    const message = await provider.parseWebhook(form);
     if (!message) {
         apiLogger.warn({ provider: params.provider }, 'webhook received but no message parsed');
         return new Response('OK');
