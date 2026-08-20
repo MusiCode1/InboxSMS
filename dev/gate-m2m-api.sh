@@ -150,4 +150,10 @@ F3=$(jf fetchedAt "${A[@]}" "$BASE/api/messages?limit=1")
 chk "אחרי פקיעת החנק — מושכת שוב" "$S3" True
 chk "fetchedAt התקדם"            "$([ -n "$F3" ] && [ "$F3" != "$F1" ] && [ "$F3" != ERR ] && echo yes || echo no)" yes
 
+echo "--- 6. /api/sync — מה שה-cron יקרא אליו ---"
+chk "POST בלי מפתח → 401"       "$(code -X POST "$BASE/api/sync")" 401
+chk "POST עם מפתח → 200"        "$(code -X POST "${A[@]}" "$BASE/api/sync")" 200
+chk "מתעלם מהחנק — שתי קריאות רצופות" "$(code -X POST "${A[@]}" "$BASE/api/sync")" 200
+chk "מחזיר inserted"            "$(curl -s -m 20 -X POST "${A[@]}" "$BASE/api/sync" | python3 -c 'import sys,json;print("yes" if "inserted" in json.load(sys.stdin) else "no")' 2>/dev/null || echo ERR)" yes
+
 [ $FAIL -eq 0 ] && { echo "GATE: PASS"; exit 0; } || { echo "GATE: FAIL"; exit 1; }
