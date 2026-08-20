@@ -1,5 +1,48 @@
 # InboxSMS - יומן פיתוח
 
+## 2026-08-21 00:46
+
+### סלייס `m2m-api-on-d1` — Commit 2: חנק הסנכרון מעל KV (integration)
+
+`sms-service.ts` — חולץ `pullProviders()` (מחזיר `{ inserted, errors }`, מהדק את הלוגיקה
+שהייתה בתוך `refreshMessages`), ו-`refreshMessages()` עכשיו קורא לו ואז ל-`getDB().getAllMessages()`.
+אותו סדר, אותם לוגים (הערה בקוד מסבירה למה `getDB()` פעמיים בטוח — singleton getter טהור).
+נוספה הערת-זוגיות מעל `groupMessagesByPhone` (ללא שינוי בגוף).
+
+`sync.ts` (חדש) — `syncThrottled()` (קורא/כותב `sync:last` לפי `isThrottled`) ו-`syncNow()`
+(מתעלם מהחנק, אבל כן כותב את החותמת — §9 ש"פ 9). שניהם עוברים דרך `pullAndStamp` המשותפת
+כדי שלא יתפצלו. `keyTtlSec(throttleSec)` — לא `throttleSec` — מועבר ל-`kv.set` (הנפילה
+המתועדת בסיכון 1 של הבריף).
+
+#### Verification
+
+```
+$ npm run check
+svelte-check found 0 errors and 0 warnings
+
+$ npm run test:unit
+# tests 57 / pass 57 / fail 0
+
+$ TZ=UTC npm run test:unit
+# tests 57 / pass 57 / fail 0
+
+$ grep -n "keyTtlSec" src/lib/server/sync.ts
+5:import { isThrottled, keyTtlSec, parseThrottleSec } from '$lib/pure/throttle';
+25:		await getKV().set(SYNC_KEY, iso, keyTtlSec(throttleSec));
+
+$ grep -n "SYNC_KEY" src/lib/server/sync.ts
+8:export const SYNC_KEY = 'sync:last';
+25:		await getKV().set(SYNC_KEY, iso, keyTtlSec(throttleSec));
+40:		last = await getKV().get(SYNC_KEY);
+# קריאה אחת בלבד ב-syncThrottled; אין del — כנדרש
+
+$ grep -rn "refreshMessages" src/
+src/routes/+page.server.ts:4,24,93   ← הקוראים לא השתנו
+src/lib/server/sms-service.ts:29,75  ← הקריאה הפנימית ב-authenticateClient + ההגדרה
+```
+
+השער עדיין FAIL — אין ראוטים עדיין (מתוכנן, עד Commit 3).
+
 ## 2026-08-21 00:43
 
 ### סלייס `m2m-api-on-d1` — Commit 1: עזרות טהורות (TDD)
