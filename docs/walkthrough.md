@@ -1,5 +1,37 @@
 # InboxSMS - יומן פיתוח
 
+## 2026-08-20 16:35
+
+### סלייס `d1-migration-dedup` — Commit 2: POST פגום אינו 500
+
+`FormData` נפרס פעם אחת ב-route ומועבר כפרמטר לשלוש מתודות `WebhookProvider`, במקום ש-`zadarma.ts` יקרא `request.clone().formData()` שלוש פעמים. `JSON.parse` על שדה `result` מוגן ב-try/catch.
+
+#### מה בוצע?
+
+- `src/lib/server/providers/types.ts` — `verifyWebhook`/`parseWebhook`/`handleEcho` מקבלים `form: FormData`. `verifyWebhook` השאיר את `request` (משמש ל-`X-Forwarded-For` ול-`Signature`).
+- `src/routes/api/webhook/[provider]/+server.ts` — `await request.formData()` פעם אחת אחרי בדיקת provider, לפני `handleEcho`; כשל פרסור ⇒ 400 מנומק (`Bad Request: expected form-encoded body`).
+- `src/lib/server/providers/zadarma.ts` — הוסרו שלוש קריאות `request.clone().formData()`; `JSON.parse(resultRaw)` עטוף ב-try/catch ⇒ `null` (200) במקום זריקה (500); הטיפוס של `result` הוחלף מ-`any` משתמע ל-`{ text?, caller_id?, caller_did? }`; הוסר `headers` המת מהלוג.
+
+#### בדיקה — פלט מלא, הודבק כלשונו
+
+```
+$ curl -X POST -H 'Content-Type: application/json' -d '{"x":1}' .../api/webhook/zadarma   → 400
+$ curl -X POST .../api/webhook/zadarma (ריק)                                              → 400
+$ curl -X POST -F event=SMS -F result=notjson .../api/webhook/zadarma                     → 200 (היה 500)
+$ curl "http://localhost:5273/api/webhook/zadarma?zd_echo=abc"                            → abc, 200 (רגרסיה תקינה)
+$ curl -X POST .../api/webhook/nosuch                                                     → 404 (רגרסיה תקינה)
+$ npm run check                                                                            → 0 errors and 0 warnings
+```
+
+```
+$ GATE_PORT=5273 ./dev/gate-webhook.sh
+--- שורה 4: POST שאינו form-encoded --- POST json → HTTP 400   (דרוש 400)  ✅
+--- שורה 8: form עם result פגום אינו 500 --- POST notjson → HTTP 200 · rows_total לפני=7 אחרי=7   ✅
+GATE: FAIL (שורה 3 עדיין אדומה — הדדופ עוד לא הוטמע, כצפוי)
+```
+
+`grep -c 'request.clone()' src/lib/server/providers/zadarma.ts` → `0`.
+
 ## 2026-08-20 16:20
 
 ### סלייס `d1-migration-dedup` — Commit 1: הקשחת השער (עדיין אדום, אבל אדום מדויק)

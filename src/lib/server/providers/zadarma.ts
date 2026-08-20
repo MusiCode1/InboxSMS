@@ -84,9 +84,8 @@ export class ZadarmaProvider implements WebhookProvider {
         return [];
     }
 
-    async handleEcho(request: Request): Promise<Response | null> {
-        const formData = await request.clone().formData();
-        const zdEcho = formData.get('zd_echo');
+    async handleEcho(form: FormData): Promise<Response | null> {
+        const zdEcho = form.get('zd_echo');
         if (zdEcho) {
             apiLogger.debug('Zadarma: zd_echo validation');
             return new Response(zdEcho.toString());
@@ -94,7 +93,7 @@ export class ZadarmaProvider implements WebhookProvider {
         return null;
     }
 
-    async verifyWebhook(request: Request, clientIP: string): Promise<boolean> {
+    async verifyWebhook(request: Request, clientIP: string, form: FormData): Promise<boolean> {
         // בדיקת IP - בודק גם X-Forwarded-For (מאחורי proxy/ngrok)
         const forwardedFor = request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim();
         const effectiveIP = forwardedFor || clientIP;
@@ -107,8 +106,7 @@ export class ZadarmaProvider implements WebhookProvider {
         // אימות חתימה על שדה result
         const secret = env.ZADARMA_SECRET?.trim();
         if (secret) {
-            const formData = await request.clone().formData();
-            const result = formData.get('result')?.toString();
+            const result = form.get('result')?.toString();
             const signature = request.headers.get('Signature');
             if (result && signature) {
                 if (!verifySignature(result, signature, secret)) {
@@ -123,19 +121,16 @@ export class ZadarmaProvider implements WebhookProvider {
         return true;
     }
 
-    async parseWebhook(request: Request): Promise<Message | null> {
+    async parseWebhook(form: FormData): Promise<Message | null> {
 
-        const formData = await request.clone().formData();
-        const event = formData.get('event')?.toString();
-        const headers = Object.fromEntries(request.headers.entries());
+        const event = form.get('event')?.toString();
 
         const logError = async (error: unknown) => {
 
-            const body = Object.fromEntries(formData);
+            const body = Object.fromEntries(form);
 
             apiLogger.error('Zadarma: שגיאה בפרסור webhook', {
                 error: error instanceof Error ? error.message : 'unknown error',
-                headers,
                 body
             });
         }
@@ -146,14 +141,21 @@ export class ZadarmaProvider implements WebhookProvider {
         }
 
         // הנתונים מגיעים בתוך שדה result כ-JSON string
-        const resultRaw = formData.get('result')?.toString();
+        const resultRaw = form.get('result')?.toString();
         if (!resultRaw) {
             apiLogger.warn('Zadarma: חסר שדה result');
             await logError('חסר שדה result');
             return null;
         }
 
-        const result = JSON.parse(resultRaw);
+        let result: { text?: string; caller_id?: string; caller_did?: string };
+        try {
+            result = JSON.parse(resultRaw);
+        } catch (error) {
+            apiLogger.warn('Zadarma: שדה result אינו JSON תקין');
+            await logError(error);
+            return null;              // → ה-route מחזיר 200, לא 500
+        }
         const text = result.text || '';
         const callerId = result.caller_id || '';
         const callerDid = result.caller_did || '';
