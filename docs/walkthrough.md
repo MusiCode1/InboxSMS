@@ -1,5 +1,50 @@
 # InboxSMS - יומן פיתוח
 
+## 2026-08-21 01:05
+
+### סלייס `m2m-api-on-d1` — סיכום DoD מלא (§5), כל 24 התנאים
+
+4 commits (Commit 1: TDD, Commit 2/3: integration, Commit 4: none). שרת פיתוח הורם לפי
+מתכון §0 (PID מ-`ss`, המתנה פעילה). כל הבדיקות רצו על **5273** אלא אם צוין אחרת.
+
+| DoD | תוצאה |
+|---|---|
+| 1 — שער ירוק | `GATE: PASS`, 35/35, exit 0 |
+| 2 — שער ירוק בהרצה שנייה רצופה | `GATE: PASS` |
+| 3 — `API_KEY` חסר ⇒ 503 | הורם על 5274 עם `API_KEY=`, `curl /api/messages` → **503**, כובה ואומת שוחרר |
+| 4 — knob נאכף (5276, `REFRESH_THROTTLE_SEC=30`) | `synced= True` ואז (8 שנ' אחר כך) `synced= False` — 30 נאכף, לא 5. הורם מחדש 5273 בסוף (צעד ז) |
+| 5 — typecheck | `svelte-check found 0 errors and 0 warnings` |
+| 6 — יוניט בשני אזורי זמן | `test:unit` ו-`TZ=UTC test:unit`: 68/68, 0 נכשלות, שתיהן |
+| 7 — build | `fnm use 22 && npm run build` → exit 0 |
+| 8 — רגרסיה gate-webhook | `GATE: PASS` |
+| 9 — רגרסיית UI (בלי Playwright) | `HTTP 200`, שני המספרים ו-`grouped`/`authenticated` — `true` בכולם |
+| 10 — M1 (ביטול חנק) | נפלו בדיוק 3: קריאה מיָדית נחנקת, fetchedAt קפוא, POST מחדש חותמת. הוחזר |
+| 11 — M2 (ביטול נרמול dest) | נפלה בדיוק 1: dest מקומי מוצא בינלאומי. 34 האחרות ירוקות. הוחזר |
+| 12 — M3 (פרסינג נאיבי) | מקומי: `# fail 1` (אזור זמן חלופי) · `TZ=UTC`: `# fail 3`. הוחזר |
+| 13 — M4 (רצפת TTL) | KV זרק `Invalid expiration_ttl of 5…`; נפלו אותן 3 שורות כמו M1. הוחזר |
+| 14 — אין `--remote` חדש | `OK` |
+| 15 — אין דליפת סוד | רק ערכי-דמה ב-`.env.example`; אין ערך אמיתי ב-diff |
+| 16 — KVStore לא נגע | diff ריק |
+| 17 — UI לא נגע | (א) diff ריק · (ב) רק שורות הערה ב-`utils/phone.ts`, שורת ה-return זהה בית-בית |
+| 18 — אין ראוטים מועתקים | (א) ו-(ב) שני ה-grep ריקים |
+| 19 — שדה `errors` קיים ושמיש | `HTTP 200`, `errors: []` |
+| 20 — M5 (חנק דולף ל-sync) | נפלה בדיוק 1: מתעלם מהחנק — fetchedAt מתקדם. 200/inserted עדיין ירוקים. הוחזר |
+| 21 — `/api/sync` נגיש | `HTTP 200`, `inserted`/`fetchedAt`/`errors` בגוף |
+| 22 — CSRF 403 מתועד | (א) `403` על `Origin` זר · (ב) diff `hooks.server.ts` ריק |
+| 23 — `/api/sync` באמת מסנכרן | מחיקת yemot מ-D1 (0) → POST → `inserted:53` → ספירת D1 `53` (תואם) → POST שני → `inserted:0` |
+| 24 — M6 (syncNow בלי חותם) | נפלה בדיוק 1: POST מחדש את חותמת החנק. כל סעיף 6 עדיין ירוק. הוחזר |
+
+כל 6 המוטציות (M1-M6) הופעלו בנפרד, כל אחת אומתה מול השורות המדויקות שהובטחו, ואז
+**הוחזרה** (`git diff --stat` ריק אחרי כל revert). `git status --short` נקי בסוף — ה-worktree
+תואם בדיוק ל-HEAD (Commit 4).
+
+**אין סטיות מהתכנון.** `npm run lint` (prettier) מציג אזהרות על 44 קבצים — כולן אומתו
+כקיימות כבר על ה-base (ראה רשומת Commit 1). הקבצים שנוצרו/שונו בסלייס הזה עוברים
+`prettier --check` ו-`eslint` נקי.
+
+**סיכום**: 4 commits · 68/68 טסטי-יחידה (× 2 אזורי-זמן) · 24/24 DoD · 6/6 מוטציות מדויקות ·
+`GATE: PASS` על `dev/gate-m2m-api.sh` ו-`dev/gate-webhook.sh`. סטטוס: **הושלם**, ממתין ל-calev.
+
 ## 2026-08-21 00:51
 
 ### סלייס `m2m-api-on-d1` — Commit 4: תיעוד (none)
