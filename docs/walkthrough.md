@@ -1,5 +1,203 @@
 # InboxSMS - יומן פיתוח
 
+## 2026-08-21 01:05
+
+### סלייס `m2m-api-on-d1` — סיכום DoD מלא (§5), כל 24 התנאים
+
+4 commits (Commit 1: TDD, Commit 2/3: integration, Commit 4: none). שרת פיתוח הורם לפי
+מתכון §0 (PID מ-`ss`, המתנה פעילה). כל הבדיקות רצו על **5273** אלא אם צוין אחרת.
+
+| DoD | תוצאה |
+|---|---|
+| 1 — שער ירוק | `GATE: PASS`, 35/35, exit 0 |
+| 2 — שער ירוק בהרצה שנייה רצופה | `GATE: PASS` |
+| 3 — `API_KEY` חסר ⇒ 503 | הורם על 5274 עם `API_KEY=`, `curl /api/messages` → **503**, כובה ואומת שוחרר |
+| 4 — knob נאכף (5276, `REFRESH_THROTTLE_SEC=30`) | `synced= True` ואז (8 שנ' אחר כך) `synced= False` — 30 נאכף, לא 5. הורם מחדש 5273 בסוף (צעד ז) |
+| 5 — typecheck | `svelte-check found 0 errors and 0 warnings` |
+| 6 — יוניט בשני אזורי זמן | `test:unit` ו-`TZ=UTC test:unit`: 68/68, 0 נכשלות, שתיהן |
+| 7 — build | `fnm use 22 && npm run build` → exit 0 |
+| 8 — רגרסיה gate-webhook | `GATE: PASS` |
+| 9 — רגרסיית UI (בלי Playwright) | `HTTP 200`, שני המספרים ו-`grouped`/`authenticated` — `true` בכולם |
+| 10 — M1 (ביטול חנק) | נפלו בדיוק 3: קריאה מיָדית נחנקת, fetchedAt קפוא, POST מחדש חותמת. הוחזר |
+| 11 — M2 (ביטול נרמול dest) | נפלה בדיוק 1: dest מקומי מוצא בינלאומי. 34 האחרות ירוקות. הוחזר |
+| 12 — M3 (פרסינג נאיבי) | מקומי: `# fail 1` (אזור זמן חלופי) · `TZ=UTC`: `# fail 3`. הוחזר |
+| 13 — M4 (רצפת TTL) | KV זרק `Invalid expiration_ttl of 5…`; נפלו אותן 3 שורות כמו M1. הוחזר |
+| 14 — אין `--remote` חדש | `OK` |
+| 15 — אין דליפת סוד | רק ערכי-דמה ב-`.env.example`; אין ערך אמיתי ב-diff |
+| 16 — KVStore לא נגע | diff ריק |
+| 17 — UI לא נגע | (א) diff ריק · (ב) רק שורות הערה ב-`utils/phone.ts`, שורת ה-return זהה בית-בית |
+| 18 — אין ראוטים מועתקים | (א) ו-(ב) שני ה-grep ריקים |
+| 19 — שדה `errors` קיים ושמיש | `HTTP 200`, `errors: []` |
+| 20 — M5 (חנק דולף ל-sync) | נפלה בדיוק 1: מתעלם מהחנק — fetchedAt מתקדם. 200/inserted עדיין ירוקים. הוחזר |
+| 21 — `/api/sync` נגיש | `HTTP 200`, `inserted`/`fetchedAt`/`errors` בגוף |
+| 22 — CSRF 403 מתועד | (א) `403` על `Origin` זר · (ב) diff `hooks.server.ts` ריק |
+| 23 — `/api/sync` באמת מסנכרן | מחיקת yemot מ-D1 (0) → POST → `inserted:53` → ספירת D1 `53` (תואם) → POST שני → `inserted:0` |
+| 24 — M6 (syncNow בלי חותם) | נפלה בדיוק 1: POST מחדש את חותמת החנק. כל סעיף 6 עדיין ירוק. הוחזר |
+
+כל 6 המוטציות (M1-M6) הופעלו בנפרד, כל אחת אומתה מול השורות המדויקות שהובטחו, ואז
+**הוחזרה** (`git diff --stat` ריק אחרי כל revert). `git status --short` נקי בסוף — ה-worktree
+תואם בדיוק ל-HEAD (Commit 4).
+
+**אין סטיות מהתכנון.** `npm run lint` (prettier) מציג אזהרות על 44 קבצים — כולן אומתו
+כקיימות כבר על ה-base (ראה רשומת Commit 1). הקבצים שנוצרו/שונו בסלייס הזה עוברים
+`prettier --check` ו-`eslint` נקי.
+
+**סיכום**: 4 commits · 68/68 טסטי-יחידה (× 2 אזורי-זמן) · 24/24 DoD · 6/6 מוטציות מדויקות ·
+`GATE: PASS` על `dev/gate-m2m-api.sh` ו-`dev/gate-webhook.sh`. סטטוס: **הושלם**, ממתין ל-calev.
+
+## 2026-08-21 00:51
+
+### סלייס `m2m-api-on-d1` — Commit 4: תיעוד (none)
+
+`.env.example` — שתי שורות דמה חדשות: `API_KEY=<...>` ו-`REFRESH_THROTTLE_SEC=5`
+(ערכי-דמה בלבד, לא הועתק כלום מ-`.env`). `README.md` — סעיף `## API לסוכנים (M2M)`
+אחרי `## מיגרציות D1`: שלושת האנדפוינטים, שתי צורות האימות, טבלת הפרמטרים, מקרי-הקצה
+(`limit=0`, `since=0`, מספר בלי ספרות), מבנה התשובה, משמעות `synced`/`fetchedAt`,
+הרצפה (מדויק-לשנייה מקומית, best-effort בייצור), ו-`POST /api/sync` (מתעלם מהחנק,
+`inserted` יכול להיות 0 תקין, 403 על `Origin` זר).
+
+#### Verification
+
+```
+$ npm run check
+svelte-check found 0 errors and 0 warnings
+
+$ git diff -- .env.example README.md
+# רק שתי תוספות: .env.example (ערכי-דמה) ו-README.md (סעיף חדש) — אין ערך מ-.env
+```
+
+## 2026-08-21 00:49
+
+### סלייס `m2m-api-on-d1` — Commit 3: שלושת הראוטים — השער נהיה ירוק
+
+`messageFilters.ts` (חדש) — `filterMessages`: סינון `dest`/`sender` דו-כיווני (דרך `phoneMatches`,
+נכשל סגור על קלט בלי ספרות), חלון `since` דרך `parseServerDate`, מיון ב-JS (D1 מערבב ISO וערום),
+`limit`. 11 טסטים חדשים (`messageFilters.test.ts`).
+
+שלושה ראוטים חדשים: `GET /api/messages`, `GET /api/numbers`, `POST /api/sync` — לפי הבריף
+כלשונו (`assertApiKey` → פרמטרים → `syncThrottled`/`syncNow` → D1 → סינון).
+
+#### Verification
+
+```
+$ npm run check
+svelte-check found 0 errors and 0 warnings
+
+$ npm run test:unit
+# tests 68 / pass 68 / fail 0
+
+$ TZ=UTC npm run test:unit
+# tests 68 / pass 68 / fail 0
+```
+
+שרת פיתוח הורם לפי מתכון §0 (PID מ-`ss`, המתנה פעילה) על **5273**:
+```
+$ P=5273; NODE_OPTIONS=--dns-result-order=ipv4first npx vite dev --port $P --strictPort
+pid=1502322 · root=200
+```
+
+**`GATE_PORT=5273 ./dev/gate-m2m-api.sh`** — כל 35 השורות PASS:
+```
+PORT=5273 · ZADARMA_SECRET len=20 · API_KEY len=15 · THROTTLE=5s · WAIT=7s · RUN=1502449
+--- 1. אימות --- (5/5 ✓)
+--- 2. /api/numbers --- (3/3 ✓)
+--- 3. /api/messages וסינון --- (6/6 ✓)
+--- 4. חלון זמן --- (5/5 ✓)
+--- 5. סמנטיקת limit --- (4/4 ✓)
+--- 6. חנק המשיכה מהספקים --- (6/6 ✓)
+--- 7. /api/sync --- (5/5 ✓)
+GATE: PASS
+```
+
+**רגרסיה — `GATE_PORT=5273 ./dev/gate-webhook.sh`** (שער הסלייס הקודם):
+```
+GATE: PASS
+```
+
+`dev/gate-m2m-api.sh` ו-`dev/gate-webhook.sh` לא נערכו (`git status --short` ריק עליהם) —
+הם השער הקיים, לא קוד שנכתב בסלייס הזה.
+
+## 2026-08-21 00:46
+
+### סלייס `m2m-api-on-d1` — Commit 2: חנק הסנכרון מעל KV (integration)
+
+`sms-service.ts` — חולץ `pullProviders()` (מחזיר `{ inserted, errors }`, מהדק את הלוגיקה
+שהייתה בתוך `refreshMessages`), ו-`refreshMessages()` עכשיו קורא לו ואז ל-`getDB().getAllMessages()`.
+אותו סדר, אותם לוגים (הערה בקוד מסבירה למה `getDB()` פעמיים בטוח — singleton getter טהור).
+נוספה הערת-זוגיות מעל `groupMessagesByPhone` (ללא שינוי בגוף).
+
+`sync.ts` (חדש) — `syncThrottled()` (קורא/כותב `sync:last` לפי `isThrottled`) ו-`syncNow()`
+(מתעלם מהחנק, אבל כן כותב את החותמת — §9 ש"פ 9). שניהם עוברים דרך `pullAndStamp` המשותפת
+כדי שלא יתפצלו. `keyTtlSec(throttleSec)` — לא `throttleSec` — מועבר ל-`kv.set` (הנפילה
+המתועדת בסיכון 1 של הבריף).
+
+#### Verification
+
+```
+$ npm run check
+svelte-check found 0 errors and 0 warnings
+
+$ npm run test:unit
+# tests 57 / pass 57 / fail 0
+
+$ TZ=UTC npm run test:unit
+# tests 57 / pass 57 / fail 0
+
+$ grep -n "keyTtlSec" src/lib/server/sync.ts
+5:import { isThrottled, keyTtlSec, parseThrottleSec } from '$lib/pure/throttle';
+25:		await getKV().set(SYNC_KEY, iso, keyTtlSec(throttleSec));
+
+$ grep -n "SYNC_KEY" src/lib/server/sync.ts
+8:export const SYNC_KEY = 'sync:last';
+25:		await getKV().set(SYNC_KEY, iso, keyTtlSec(throttleSec));
+40:		last = await getKV().get(SYNC_KEY);
+# קריאה אחת בלבד ב-syncThrottled; אין del — כנדרש
+
+$ grep -rn "refreshMessages" src/
+src/routes/+page.server.ts:4,24,93   ← הקוראים לא השתנו
+src/lib/server/sms-service.ts:29,75  ← הקריאה הפנימית ב-authenticateClient + ההגדרה
+```
+
+השער עדיין FAIL — אין ראוטים עדיין (מתוכנן, עד Commit 3).
+
+## 2026-08-21 00:43
+
+### סלייס `m2m-api-on-d1` — Commit 1: עזרות טהורות (TDD)
+
+מודולי `pure` חדשים (`throttle.ts`, `apiKey.ts`) נכתבו לפי TDD — הטסטים (`throttle.test.ts`,
+`apiKey.test.ts`) נכתבו קודם ואומתו כ-RED (`ERR_MODULE_NOT_FOUND` על מודול שלא קיים), ואז
+נכתב המימוש עד ל-GREEN. `phone.ts`/`phone.test.ts`/`datetime.ts`/`datetime.test.ts`
+נגזרו כלשונם מ-`6f64dc3` (ענף `slice/inboxsms-m2m-api`, מקומי). `apiKeyAuth.ts` ו-`queryParams.ts`
+נגזרו/הותאמו לפי הבריף (`apiKeyAuth.ts` עוטף את `checkApiKey` מ-`pure/apiKey.ts`).
+
+`src/lib/utils/phone.ts` — **הערה בלבד**, גוף הפונקציה זהה בית-בית (אומת ב-`git diff`: רק
+שורות `+` בבלוק ההערה, שורת ה-`return` ללא שינוי). נוסף `phone.test.ts` כטסט-פינים שמקבע
+4 מחלקות קלט כולל `'Bit4U'` (sender-ID אלפאנומרי).
+
+#### Verification
+
+```
+$ npm run test:unit
+# tests 57
+# suites 15
+# pass 57
+# fail 0
+
+$ TZ=UTC npm run test:unit
+# tests 57
+# suites 15
+# pass 57
+# fail 0
+
+$ npm run check
+svelte-check found 0 errors and 0 warnings
+```
+
+`npm run lint` מציג אזהרות prettier על 44 קבצים — **אומת שכולן קיימות כבר על ה-base**
+(`integration/run-m2m-api-on-d1`, נבדק ב-`git show base:<file> | prettier --check --stdin-filepath`
+על מדגם כולל `hooks.server.ts`, `sms-service.ts`, `package.json`, `README.md`). כל הקבצים
+החדשים/שהשתנו ב-commit הזה עוברים `prettier --check` ו-`eslint` ללא אזהרות.
+
 ## 2026-08-20 17:45
 
 ### סלייס `d1-migration-dedup` — Commit 4 + סיכום DoD מלא

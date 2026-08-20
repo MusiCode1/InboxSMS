@@ -38,25 +38,43 @@ export async function logoutClient(sessionId: string): Promise<void> {
     authLogger.info({ sessionId }, 'התנתקות הושלמה');
 }
 
-export async function refreshMessages(): Promise<Message[]> {
-    const db = getDB();
-    const providers = getProviders();
+export interface ProviderError {
+    provider: string;
+    message: string;
+}
 
-    // שליפה מכל הפרוביידרים ושמירה ל-D1
-    for (const provider of providers) {
+/** מה שסבב-משיכה אחד הניב. `inserted` הוא הסכום על פני כל הספקים. */
+export interface PullResult {
+    inserted: number;
+    errors: ProviderError[];
+}
+
+/** משיכה מכל הספקים ושמירה ל-D1. שגיאת ספק אינה מפילה את השאר — היא מוחזרת. */
+export async function pullProviders(): Promise<PullResult> {
+    const db = getDB();
+    const errors: ProviderError[] = [];
+    let inserted = 0;
+    for (const provider of getProviders()) {
         try {
             const messages = await provider.fetchMessages();
             if (messages.length > 0) {
-                const inserted = await db.insertMessages(messages, provider.name);
-                apiLogger.debug({ provider: provider.name, fetched: messages.length, inserted }, 'סנכרון הודעות');
+                const n = await db.insertMessages(messages, provider.name);
+                inserted += n;
+                // 🔴 שם השדה בלוג נשאר `inserted` והערך נשאר **פר-ספק** — זהה להיום.
+                apiLogger.debug({ provider: provider.name, fetched: messages.length, inserted: n }, 'סנכרון הודעות');
             }
         } catch (error) {
-            apiLogger.error({ provider: provider.name, error: error instanceof Error ? error.message : 'unknown' }, 'שגיאה בשליפת הודעות מפרוביידר');
+            const message = error instanceof Error ? error.message : 'unknown';
+            apiLogger.error({ provider: provider.name, error: message }, 'שגיאה בשליפת הודעות מפרוביידר');
+            errors.push({ provider: provider.name, message });
         }
     }
+    return { inserted, errors };
+}
 
-    // קריאה מ-D1
-    const allMessages = await db.getAllMessages();
+export async function refreshMessages(): Promise<Message[]> {
+    await pullProviders();
+    const allMessages = await getDB().getAllMessages();
     apiLogger.debug({ count: allMessages.length }, 'התקבלו הודעות מ-D1');
     return allMessages;
 }
@@ -82,6 +100,12 @@ export async function getAvailablePhoneNumbers(): Promise<string[]> {
     return phones;
 }
 
+/**
+ * קיבוץ לפי יעד. **אינווריאנט זוגיות**: מפתחות הדליים (שורות 73, 78) וההשמה אליהם
+ * (שורה 98) חייבים לעבור את **אותו** מנרמל — `formatPhone`. החלפה של צד אחד בלבד
+ * ב-`toLocalPhone`/`nationalNumber` תשבור את הקיבוץ **בשקט**: הודעות ייפלו לדלי חדש
+ * במקום לדלי של המספר. להשוואת קלט-חיצוני-מול-מאוחסן יש `phoneMatches` — לא כאן.
+ */
 export function groupMessagesByPhone(
     messages: Message[],
     phoneNumbers: string[]
