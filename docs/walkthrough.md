@@ -1,5 +1,56 @@
 # InboxSMS - יומן פיתוח
 
+## 2026-08-21 00:49
+
+### סלייס `m2m-api-on-d1` — Commit 3: שלושת הראוטים — השער נהיה ירוק
+
+`messageFilters.ts` (חדש) — `filterMessages`: סינון `dest`/`sender` דו-כיווני (דרך `phoneMatches`,
+נכשל סגור על קלט בלי ספרות), חלון `since` דרך `parseServerDate`, מיון ב-JS (D1 מערבב ISO וערום),
+`limit`. 11 טסטים חדשים (`messageFilters.test.ts`).
+
+שלושה ראוטים חדשים: `GET /api/messages`, `GET /api/numbers`, `POST /api/sync` — לפי הבריף
+כלשונו (`assertApiKey` → פרמטרים → `syncThrottled`/`syncNow` → D1 → סינון).
+
+#### Verification
+
+```
+$ npm run check
+svelte-check found 0 errors and 0 warnings
+
+$ npm run test:unit
+# tests 68 / pass 68 / fail 0
+
+$ TZ=UTC npm run test:unit
+# tests 68 / pass 68 / fail 0
+```
+
+שרת פיתוח הורם לפי מתכון §0 (PID מ-`ss`, המתנה פעילה) על **5273**:
+```
+$ P=5273; NODE_OPTIONS=--dns-result-order=ipv4first npx vite dev --port $P --strictPort
+pid=1502322 · root=200
+```
+
+**`GATE_PORT=5273 ./dev/gate-m2m-api.sh`** — כל 35 השורות PASS:
+```
+PORT=5273 · ZADARMA_SECRET len=20 · API_KEY len=15 · THROTTLE=5s · WAIT=7s · RUN=1502449
+--- 1. אימות --- (5/5 ✓)
+--- 2. /api/numbers --- (3/3 ✓)
+--- 3. /api/messages וסינון --- (6/6 ✓)
+--- 4. חלון זמן --- (5/5 ✓)
+--- 5. סמנטיקת limit --- (4/4 ✓)
+--- 6. חנק המשיכה מהספקים --- (6/6 ✓)
+--- 7. /api/sync --- (5/5 ✓)
+GATE: PASS
+```
+
+**רגרסיה — `GATE_PORT=5273 ./dev/gate-webhook.sh`** (שער הסלייס הקודם):
+```
+GATE: PASS
+```
+
+`dev/gate-m2m-api.sh` ו-`dev/gate-webhook.sh` לא נערכו (`git status --short` ריק עליהם) —
+הם השער הקיים, לא קוד שנכתב בסלייס הזה.
+
 ## 2026-08-21 00:46
 
 ### סלייס `m2m-api-on-d1` — Commit 2: חנק הסנכרון מעל KV (integration)
