@@ -2,10 +2,10 @@ import type { Message } from '$lib/types';
 import type { WebhookProvider } from './types';
 import { env } from '$env/dynamic/private';
 import { apiLogger } from '../logger';
-import { createHash, createHmac } from 'node:crypto';
+import { createHmac } from 'node:crypto';
+import { buildSignedRequest } from '$lib/pure/zadarma-signature';
 
 const DEFAULT_ALLOWED_IPS = '185.45.152.40,185.45.152.41,185.45.152.42,185.45.152.43';
-const ZADARMA_API_URL = 'https://api.zadarma.com/v1';
 
 function getAllowedIPs(): string[] {
     const raw = env.ZADARMA_ALLOWED_IPS || DEFAULT_ALLOWED_IPS;
@@ -19,19 +19,7 @@ function verifySignature(data: string, signature: string, secret: string): boole
     return expected === signature;
 }
 
-function signApiRequest(data: string, secret: string): string {
-    const hex = createHmac('sha1', secret).update(data).digest('hex');
-    return Buffer.from(hex).toString('base64');
-}
-
-function md5(data: string): string {
-    return createHash('md5').update(data).digest('hex');
-}
-
-function httpBuildQuery(params: Record<string, string>): string {
-    return new URLSearchParams(params).toString().replace(/%20/g, '+');
-}
-
+/** `method` חייב לכלול את הגרסה — ראו את ההערה ב-zadarma-signature.ts. */
 async function zadarmaApiRequest(method: string, params: Record<string, string> = {}) {
     const key = env.ZADARMA_KEY?.trim();
     const secret = env.ZADARMA_SECRET?.trim();
@@ -39,20 +27,11 @@ async function zadarmaApiRequest(method: string, params: Record<string, string> 
         throw new Error('ZADARMA_KEY and ZADARMA_SECRET must be set');
     }
 
-    params.format = 'json';
+    const { url, authorization } = buildSignedRequest(method, params, key, secret);
 
-    const sortedParams = Object.keys(params).sort().reduce((obj, k) => {
-        obj[k] = params[k];
-        return obj;
-    }, {} as Record<string, string>);
-
-    const paramsString = httpBuildQuery(sortedParams);
-    const signatureString = method + paramsString + md5(paramsString);
-    const signature = signApiRequest(signatureString, secret);
-
-    const response = await fetch(`${ZADARMA_API_URL}${method}?${paramsString}`, {
+    const response = await fetch(url, {
         method: 'GET',
-        headers: { 'Authorization': `${key}:${signature}` }
+        headers: { 'Authorization': authorization }
     });
 
     if (!response.ok) {
@@ -64,7 +43,7 @@ async function zadarmaApiRequest(method: string, params: Record<string, string> 
 
 export async function fetchDirectNumbers(): Promise<string[]> {
     try {
-        const data = await zadarmaApiRequest('/direct_numbers/');
+        const data = await zadarmaApiRequest('/v1/direct_numbers/');
         const info = data?.info;
         if (Array.isArray(info)) {
             return info.map((n: { number: string }) => n.number);
