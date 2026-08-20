@@ -1,5 +1,64 @@
 # InboxSMS - יומן פיתוח
 
+## 2026-08-20 16:04
+
+### סלייס `d1-migration-dedup` — Commit 0: מנגנון סכימה בר-הרצה-חוזרת
+
+מיגרציית `0001` הפכה לבטוחה להרצה חוזרת גם על מסד שהטבלה בו נוצרה מחוץ ל-`d1_migrations`. **לא מתקן ייצור** — מתקן את זה הרצת המיגרציה, פעולה של המשתמשת.
+
+#### מה בוצע?
+
+**1. `migrations/0001_create_messages.sql`**
+
+- `CREATE INDEX` → `CREATE INDEX IF NOT EXISTS idx_messages_receive_date` (שורה אחרונה בלבד; `UNIQUE(...)` לא נגע).
+
+**2. `package.json`**
+
+- script חדש: `"db:migrate:local": "wrangler d1 migrations apply sms-inbox-db --local"`. אין script ל-`--remote`.
+
+**3. `README.md`**
+
+- סעיף חדש `## מיגרציות D1` אחרי `## הוראות הרצה`: פקודת פיתוח (`npm run db:migrate:local`) + פקודת ייצור כטקסט בלבד עם אזהרה מפורשת שזו פעולת בעל-החשבון.
+
+#### בדיקות — הודבקו כלשונן
+
+**(א) שער-אמת — `d1 execute --file` פעמיים, לפני התיקון (אדום מדויק):**
+```
+--- RUN 1 (before fix) ---
+🚣 2 commands executed successfully.
+1st=0
+--- RUN 2 (before fix) ---
+✘ [ERROR] index idx_messages_receive_date already exists: SQLITE_ERROR
+2nd=1
+```
+
+**(א) אחרי התיקון (ירוק):**
+```
+--- RUN 1 (after fix) ---
+🚣 2 commands executed successfully.
+1st=0
+--- RUN 2 (after fix) ---
+🚣 2 commands executed successfully.
+2nd=0
+```
+
+**(ב) בדיקת-עשן בלבד — אינה ראיה לתיקון (עוברת גם לפני התיקון, ראה עובדה 15 בבריף):**
+```
+$ npm run db:migrate:local && npm run db:migrate:local
+🚣 3 commands executed successfully. (ריצה 1)
+✅ No migrations to apply! (ריצה 2)
+smoke ok
+$ npx wrangler d1 migrations list sms-inbox-db --local
+✅ No migrations to apply!
+```
+
+**`npm run check`**: `svelte-check found 0 errors and 0 warnings`.
+
+#### הערות
+
+- `npm run lint` מציג 37 קבצי prettier drift שקדמו לסלייס (נבדק מול baseline לפני שינוי — אותם 37 קבצים). לא נוגע בהם.
+- `package-lock.json` נושא סחיפה ידועה שקדמה לסלייס (`baseline-browser-mapping` + `caniuse-lite`), מתועדת בבריף §0. לא תוקנה, לא עורבבה בקומיט זה.
+
 ## 2026-03-14 01:00
 
 ### אינטגרציית Zadarma API, אימות webhook, ותצוגה לפי מספרי טלפון

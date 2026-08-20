@@ -9,4 +9,4 @@ CREATE TABLE IF NOT EXISTS messages (
     UNIQUE(source, receive_date, provider)
 );
 
-CREATE INDEX idx_messages_receive_date ON messages(receive_date DESC);
+CREATE INDEX IF NOT EXISTS idx_messages_receive_date ON messages(receive_date DESC);

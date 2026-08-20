@@ -12,7 +12,8 @@
     "format": "prettier --write .",
     "lint": "prettier --check . && eslint .",
     "deploy:cloudflare": "vite build && wrangler pages deploy",
-    "deploy:cloudflare-secrets": "wrangler pages secret bulk .env"
+    "deploy:cloudflare-secrets": "wrangler pages secret bulk .env",
+    "db:migrate:local": "wrangler d1 migrations apply sms-inbox-db --local"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260312.1",
