@@ -1,5 +1,26 @@
 # InboxSMS - יומן פיתוח
 
+## 2026-08-21 00:51
+
+### סלייס `m2m-api-on-d1` — Commit 4: תיעוד (none)
+
+`.env.example` — שתי שורות דמה חדשות: `API_KEY=<...>` ו-`REFRESH_THROTTLE_SEC=5`
+(ערכי-דמה בלבד, לא הועתק כלום מ-`.env`). `README.md` — סעיף `## API לסוכנים (M2M)`
+אחרי `## מיגרציות D1`: שלושת האנדפוינטים, שתי צורות האימות, טבלת הפרמטרים, מקרי-הקצה
+(`limit=0`, `since=0`, מספר בלי ספרות), מבנה התשובה, משמעות `synced`/`fetchedAt`,
+הרצפה (מדויק-לשנייה מקומית, best-effort בייצור), ו-`POST /api/sync` (מתעלם מהחנק,
+`inserted` יכול להיות 0 תקין, 403 על `Origin` זר).
+
+#### Verification
+
+```
+$ npm run check
+svelte-check found 0 errors and 0 warnings
+
+$ git diff -- .env.example README.md
+# רק שתי תוספות: .env.example (ערכי-דמה) ו-README.md (סעיף חדש) — אין ערך מ-.env
+```
+
 ## 2026-08-21 00:49
 
 ### סלייס `m2m-api-on-d1` — Commit 3: שלושת הראוטים — השער נהיה ירוק
