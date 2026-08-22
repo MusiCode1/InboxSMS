@@ -1,20 +1,48 @@
 #!/usr/bin/env bash
 # שער הסלייс dedup-by-provider.
-# GATE_PORT ולא PORT — PORT יורש מהסביבה.
+#
+# GATE_PORT ולא PORT — PORT יורש מהסביבה (=4213 במכונה הזאת) והשער היה פונה לשרת זר.
+# GATE_PORT2 — פורט לשרת-הדיבאג שהשער מרים ומכבה בעצמו (סעיף 5).
+# GATE_LOG   — לוג השרת הראשי. סעיף 3 קורא רק את מה שנוסף לו *במהלך הריצה הזאת*.
 set -uo pipefail
-PORT="${GATE_PORT:-5173}"; BASE="http://localhost:$PORT"
+PORT="${GATE_PORT:-5173}";   BASE="http://localhost:$PORT"
+DBGPORT="${GATE_PORT2:-5275}"; DBGBASE="http://localhost:$DBGPORT"
+LOG="${GATE_LOG:-/tmp/gate-dev.log}"
+DBGLOG=/tmp/gate-dev-debug.log
 SEC=$(grep '^ZADARMA_SECRET=' .env | cut -d= -f2- | tr -d "'\"" | tr -d '\r\n')
 KEY=$(grep '^API_KEY=' .env | cut -d= -f2- | tr -d "'\"" | tr -d '\r\n')
 FAIL=0
+
+die(){ echo "GATE: ERROR — $1"; exit 2; }
 chk(){ if [ "$2" = "ERR" ] || [ "$3" = "ERR" ]; then printf '    ✗ %-44s ERR — שאילתה נכשלה\n' "$1"; FAIL=1; return; fi
        if [ "$2" = "$3" ]; then printf '    ✓ %-44s %s\n' "$1" "$2"; else printf '    ✗ %-44s %s (צפוי %s)\n' "$1" "$2" "$3"; FAIL=1; fi; }
 sig(){ node -e 'const{createHmac}=require("node:crypto");process.stdout.write(Buffer.from(createHmac("sha1",process.argv[2]).update(process.argv[1]).digest("hex")).toString("base64"))' "$1" "$SEC"; }
 post(){ curl -s -o /dev/null -w '%{http_code}' -m 15 -H "Signature: $(sig "$1")" -F "event=SMS" -F "result=$1" "$BASE/api/webhook/zadarma"; }
-rows(){ npx wrangler d1 execute sms-inbox-db --local --command="SELECT count(*) n FROM messages WHERE message='$1'" --json 2>/dev/null | python3 -c 'import sys,json;r=sys.stdin.read();i=r.find("[");print(json.loads(r[i:])[0]["results"][0]["n"])' 2>/dev/null || echo ERR; }
-tot(){ npx wrangler d1 execute sms-inbox-db --local --command="SELECT count(*) n FROM messages" --json 2>/dev/null | python3 -c 'import sys,json;r=sys.stdin.read();i=r.find("[");print(json.loads(r[i:])[0]["results"][0]["n"])' 2>/dev/null || echo ERR; }
+postd(){ curl -s -o /dev/null -w '%{http_code}' -m 15 -H "Signature: $(sig "$1")" -F "event=SMS" -F "result=$1" "$DBGBASE/api/webhook/zadarma"; }
+d1(){ npx wrangler d1 execute sms-inbox-db --local --command="$1" --json 2>/dev/null | python3 -c 'import sys,json;r=sys.stdin.read();i=r.find("[");print(json.loads(r[i:])[0]["results"][0]["n"])' 2>/dev/null || echo ERR; }
+rows(){ d1 "SELECT count(*) n FROM messages WHERE message='$1'"; }
+tot(){ d1 "SELECT count(*) n FROM messages"; }
+sync(){ curl -s -o /dev/null -m 90 -X POST -H "Authorization: Bearer $KEY" "$BASE/api/sync"; }
+gt(){ case "$1|$2" in *ERR*) echo ERR;; *) [ "$1" -gt "$2" ] && echo yes || echo no;; esac; }
+# 🔴 לא `grep -c … || echo 0`: על קובץ קיים בלי התאמות grep מדפיס "0" ויוצא 1, וה-|| מוסיף
+# "0" שני ⇒ "0\n0" ≠ "0" ונפילה כוזבת. על קובץ חסר הוא היה מדפיס "0" ⇒ מעבר ריק. שניהם נמדדו.
+cnt(){ [ -f "$1" ] || { echo ERR; return; }; tail -n +"$3" "$1" | grep -cE "$2" | head -1; }
+yn(){ case "$1" in ERR) echo ERR;; 0) echo no;; *) echo yes;; esac; }
+PROBES='WEBHOOK_RAW|ZADARMA_PROBE_SIG|ZADARMA_PROBE_PAYLOAD|RETRYPROBE_500'
 
+[ -n "$SEC" ] || die "ZADARMA_SECRET חסר ב-.env"
+[ -n "$KEY" ] || die "API_KEY חסר ב-.env"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 "$BASE/api/webhook/zadarma?zd_echo=ping")" = 200 ] \
+  || die "אין שרת על $PORT — הרם אותו לפי §0 של הבריף"
+[ -f "$LOG" ] || die "לוג השרת ($LOG) אינו קיים — הרם את השרת עם > $LOG"
+ss -ltnH "sport = :$DBGPORT" | grep -q . && die "פורט $DBGPORT תפוס. אל תהרוג תהליך זר — הגדר GATE_PORT2 לפורט פנוי"
+
+# חלון-הלוג: סעיף 3 סופר רק שורות שנוספו מכאן והלאה. מנטרל לוג ישן משתיק/מרעיל.
+FROM=$(( $(wc -l < "$LOG") + 1 ))
 T="dedup-gate-$$"
 R="{\"text\":\"$T\",\"caller_id\":\"972501111111\",\"caller_did\":\"972559661922\"}"
+echo "PORT=$PORT · DBGPORT=$DBGPORT · LOG=$LOG (משורה $FROM) · SECRET len=${#SEC} · KEY len=${#KEY} · RUN=$$"
+
 echo "--- 1. זדרמה: כל מסירה נשמרת (אין דדופ) ---"
 post "$R" >/dev/null; sleep 1; post "$R" >/dev/null; sleep 1; post "$R" >/dev/null; sleep 1
 chk "שלוש מסירות → שלוש שורות" "$(rows "$T")" 3
@@ -23,14 +51,43 @@ echo "--- 2. ה-webhook לעולם לא 500 ---"
 chk "גוף שאינו form → 4xx"      "$(curl -s -o /dev/null -w '%{http_code}' -m 15 -X POST -H 'Content-Type: application/json' -d '{}' "$BASE/api/webhook/zadarma")" 400
 chk "result פגום → 200"         "$(curl -s -o /dev/null -w '%{http_code}' -m 15 -H "Signature: $(sig 'not json')" -F "event=SMS" -F "result=not json" "$BASE/api/webhook/zadarma")" 200
 chk "טקסט RETRYPROBE נשמר כרגיל" "$(post "{\"text\":\"RETRYPROBE-$T\",\"caller_id\":\"972501111111\",\"caller_did\":\"972559661922\"}")" 200
+# 🔴 מסלול-הכתיבה הכושל הוא היחיד שבו 500 = הודעה שאבודה לתמיד (פקודת-המשימה §8א).
+# הטבלה מופלת ומשוחזרת מיד. שחזור ב-`execute --file` ולא ב-`migrations apply` — הפנקס אינו מתאפס.
+npx wrangler d1 execute sms-inbox-db --local --command="DROP TABLE IF EXISTS messages" >/dev/null 2>&1 || die "DROP TABLE נכשל"
+DROPCODE=$(post "{\"text\":\"DBDOWN-$T\",\"caller_id\":\"972501111111\",\"caller_did\":\"972559661922\"}")
+npx wrangler d1 execute sms-inbox-db --local --file=migrations/0001_create_messages.sql >/dev/null 2>&1 || die "שחזור הסכימה נכשל — הרץ ידנית d1 execute --file=migrations/0001_create_messages.sql"
+chk "כתיבת D1 שנכשלת → 200"     "$DROPCODE" 200
 
 echo "--- 3. מדידה כבויה כברירת מחדל ---"
-chk "אין WEBHOOK_RAW בלוג"      "$(grep -c 'WEBHOOK_RAW' /tmp/gate-dev.log 2>/dev/null || echo 0)" 0
+chk "אין סמני-מדידה בלוג"        "$(cnt "$LOG" "$PROBES" "$FROM")" 0
 
-echo "--- 4. ימות: סנכרון חוזר אינו מכפיל ---"
-B4=$(tot); curl -s -o /dev/null -m 60 -X POST -H "Authorization: Bearer $KEY" "$BASE/api/sync"; sleep 2
-A1=$(tot); curl -s -o /dev/null -m 60 -X POST -H "Authorization: Bearer $KEY" "$BASE/api/sync"; sleep 2
+echo "--- 4. ימות: סנכרון ראשון מכניס, שני לא מכפיל ---"
+npx wrangler d1 execute sms-inbox-db --local --command="DELETE FROM messages WHERE provider='yemot'" >/dev/null 2>&1
+B4=$(tot); sync; sleep 2
+A1=$(tot); sync; sleep 2
 A2=$(tot)
-chk "סנכרון שני לא מוסיף שורות" "$A1" "$A2"
+# בלי השורה הזאת סעיף 4 עובר ריק: ב-D1 שכבר מכיל את כל 53 השורות `inserted=0` בשתי הקריאות.
+chk "סנכרון ראשון הכניס שורות"   "$(gt "$A1" "$B4")" yes
+chk "סנכרון שני לא מוסיף שורות"  "$A1" "$A2"
+
+echo "--- 5. מדידה נדלקת בדגל (הקוד עטוף, לא מחוק) ---"
+: > "$DBGLOG"
+DEBUG_WEBHOOK_RAW=1 DEBUG_RETRY_PROBE=1 NODE_OPTIONS=--dns-result-order=ipv4first \
+  npx vite dev --port "$DBGPORT" --strictPort >> "$DBGLOG" 2>&1 &
+for i in $(seq 1 60); do ss -ltnH "sport = :$DBGPORT" | grep -q . && break; sleep 1; done
+ss -ltnpH "sport = :$DBGPORT" | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u > /tmp/gate-dbg.pids
+if [ ! -s /tmp/gate-dbg.pids ]; then
+  printf '    ✗ %-44s שרת-הדיבאג לא עלה\n' "סעיף 5"; FAIL=1
+else
+  until [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 "$DBGBASE/api/webhook/zadarma?zd_echo=ping")" = 200 ]; do sleep 1; done
+  DFROM=1
+  postd "{\"text\":\"DBG-$T\",\"caller_id\":\"972501111111\",\"caller_did\":\"972559661922\"}" >/dev/null
+  chk "DEBUG_WEBHOOK_RAW=1 → WEBHOOK_RAW בלוג" "$(yn "$(cnt "$DBGLOG" 'WEBHOOK_RAW' "$DFROM")")" yes
+  chk "DEBUG_WEBHOOK_RAW=1 → פרובי זדרמה בלוג" "$(yn "$(cnt "$DBGLOG" 'ZADARMA_PROBE_PAYLOAD' "$DFROM")")" yes
+  chk "DEBUG_RETRY_PROBE=1 → RETRYPROBE נותן 500" \
+      "$(postd "{\"text\":\"RETRYPROBE-DBG-$T\",\"caller_id\":\"972501111111\",\"caller_did\":\"972559661922\"}")" 500
+  xargs -r kill < /tmp/gate-dbg.pids; sleep 3
+  ss -ltnH "sport = :$DBGPORT" | grep -q . && echo "    ⚠ פורט $DBGPORT עדיין תפוס — PIDs ב-/tmp/gate-dbg.pids"
+fi
 
 [ $FAIL -eq 0 ] && { echo "GATE: PASS"; exit 0; } || { echo "GATE: FAIL"; exit 1; }
