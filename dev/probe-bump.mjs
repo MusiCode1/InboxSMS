@@ -47,12 +47,16 @@ for (const stmt of schema.split(';').map((s) => s.trim()).filter(Boolean)) {
 let dropped = false;
 const realLog = console.log;
 const realError = console.error;
+// 🔴 גם `warn`: `logger.ts` ממפה רמה 40 ל-`console.warn`, ומימוש שרושם את הנפילה
+// ב-`dbLogger.warn` היה נותן `dropped=no` — נפילה כוזבת (אביגיל r3, ממצא 4).
+const realWarn = console.warn;
 const watch = (orig) => (...args) => {
 	if (args.some((a) => String(a).includes('WEBHOOK_INSERT_DROPPED'))) dropped = true;
 	orig(...args);
 };
 console.log = watch(realLog);
 console.error = watch(realError);
+console.warn = watch(realWarn);
 
 const store = new D1MessageStore(db);
 for (let i = 0; i < ATTEMPTS; i++) {
@@ -69,6 +73,7 @@ for (let i = 0; i < ATTEMPTS; i++) {
 
 console.log = realLog;
 console.error = realError;
+console.warn = realWarn;
 
 const { results } = await db.prepare('SELECT receive_date FROM messages ORDER BY id').all();
 const dates = results.map((r) => String(r.receive_date).slice(20, 23)).join(',');
