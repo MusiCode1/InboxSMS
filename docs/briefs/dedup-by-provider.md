@@ -1,0 +1,744 @@
+# ‏סלייס `dedup-by-provider` — ‏בריף
+
+> **‏תאריך**: 2026-08-22 · **‏גרסה**: r1
+> **‏סוג מסמך**: ‏בריף ביצועי לסלייס — ‏לא תוכנית טרום-בריף
+> **‏אימות אביגיל**: ‏לא מאומת (‏דוח יגיע ל-`reports/InboxSMS/dedup-by-provider-avigail.md`)
+> **Dispatch**: ‏מותר לאליעזר רק אחרי `READY`.
+> **Complexity**: 4/10 (verifier: light — `calev`)
+> **‏תלויות (`depends_on`)**: `[]`
+> **Base**: **‏קצה** ‏הענף `integration/run-dedup-by-provider` — ‏השתמש בשם הענף, ‏לא ב-hash
+> (‏שני השערים מקומטים בו; ‏ה-hash ‏זז בכל תיקון-בריף. ‏בזמן הכתיבה: `21808df`).
+> **‏פקודת-המשימה**: `plans/missions/dedup-by-provider.md` — ‏קרא אותה, ‏היא הגבולות.
+> **‏דוחות**: `/home/user/Projects/brief-driven-slices/main/reports/InboxSMS/`
+
+---
+
+## §0 — Pre-flight
+
+### ‏תלויות
+
+‏אין. `depends_on: []`. ‏הסלייס בנוי ישירות על ענף-ההרצה, ‏שכולל את
+`m2m-api-on-d1` (‏מוזג ב-`26bff02`) ‏ואת `d1-migration-dedup`.
+
+### Worktree
+
+```bash
+cd /home/user/Projects/InboxSMS
+git worktree add .worktrees/dedup-by-provider -b slice/dedup-by-provider integration/run-dedup-by-provider
+cd .worktrees/dedup-by-provider
+
+# 1. .env אינו ב-git ⇒ אינו קיים ב-worktree חדש. שני השערים לא יעבדו בלעדיו.
+ln -s ../../.env .env
+
+# 2. node_modules — חובה Node 22 (`.npmrc` מכיל engine-strict=true)
+eval "$(fnm env --shell bash)"; fnm use 22
+npm install                      # fallback מותר: ln -s ../../node_modules node_modules (תעד כסטייה)
+```
+
+> ⚠️ `.env` **‏מכיל אישורים אמיתיים של המשתמשת**. ‏אל תדפיס את תוכנו, ‏אל תעתיק ממנו
+> ‏ערכים לקוד/‏לוגים/‏דוחות, **‏ואל תערוך אותו** — ‏הוא symlink ‏לקובץ האמיתי. ‏כל knob
+> ‏שאתה צריך לשנות ‏מועבר **‏כמשתנה-סביבה בהשקה** (‏עובדה 6 ‏למטה: ‏נמדד end-to-end
+> ‏ש-`process.env` ‏גובר על `.env` ‏ומגיע ל-`$env/dynamic/private`).
+>
+> `.wrangler/state` ‏הוא **‏פר-worktree** ⇒ ‏ה-D1 ‏המקומי שלך ‏מתחיל **‏ריק**.
+> `no such table: messages` ‏בהתחלה הוא ‏צפוי. ‏הקמה:
+> `npx wrangler d1 execute sms-inbox-db --local --file=migrations/0001_create_messages.sql`
+> **‏ולא** `migrations apply` — ‏ראה מלכודת 2 ‏למטה.
+
+### ‏גרסת Node
+
+‏ברירת המחדל במכונה: **Node 25.9.0**. `npm run build` (adapter-cloudflare) ‏נופל תחתיה.
+
+```bash
+eval "$(fnm env --shell bash)"; fnm use 22    # → v22.23.2
+```
+
+`npm run check` ‏ו-`node --test` ‏עובדים בשתי הגרסאות; `npm run build` ‏דורש 22.
+
+### ‏איך להריץ
+
+| ‏מה | ‏פקודה | ‏הערות |
+|---|---|---|
+| ‏שרת פיתוח | ‏ראה **‏מתכון ההרמה** ‏למטה | **‏מתוך ה-worktree**. ‏לא 5173 — ‏תפוס ‏ע"י המשתמשת |
+| ‏שער הסלייס | `GATE_PORT=5273 GATE_PORT2=5275 ./dev/gate-dedup.sh` | ‏מרים ‏ומכבה ‏שרת-דיבאג ‏בעצמו ‏בסעיף 5 |
+| ‏שער ‏אי-רגרסיה A | `GATE_PORT=5273 ./dev/gate-webhook.sh` | **‏שורה 3 ‏שלו הופכה** — ‏ראה §0.6 |
+| ‏שער ‏אי-רגרסיה B | `GATE_PORT=5273 ./dev/gate-m2m-api.sh` | ‏חייב להישאר PASS (‏עובדה 9) |
+| typecheck | `npm run check` | ‏בסיס נקי: **0 errors, 0 warnings** (‏עובדה 8) |
+| ‏יוניט | `npm run test:unit` · ‏וגם `TZ=UTC npm run test:unit` | ‏בסיס: **68 pass, 0 fail** (‏עובדה 8) |
+| build | `fnm use 22 && npm run build` | ‏בסיס: exit 0 (‏עובדה 8) |
+| ‏שאילתת D1 | `npx wrangler d1 execute sms-inbox-db --local --command="…"` | **‏רק `--local`** |
+
+### ‏פורטים ותהליכים — ‏גבול קשיח
+
+| ‏פורט | ‏מי | ‏מה מותר |
+|---|---|---|
+| 4000 | ‏תהליך של סוכן אחר | **‏לא לגעת. ‏לא להרוג. ‏לא לתפוס.** |
+| 4213 | ‏תהליך של סוכן אחר. **‏גם הערך של `$PORT` ‏בסביבה** | ‏לא לגעת |
+| 5173 | `vite dev` ‏של המשתמשת | ‏לא להרוג. ‏אל תשתמש בו |
+| **5273** | ‏שלך — ‏השרת הראשי | ‏השקה והריגה של ה-PID ‏שלך בלבד |
+| **5275** | ‏שלך — **‏שרת-הדיבאג ש-`gate-dedup.sh` ‏מרים בעצמו** ‏בסעיף 5 | ‏אל תרים עליו כלום ידנית ‏בזמן שהשער רץ |
+| 5274 / 5277+ | ‏גיבוי — ‏שלך | ‏אם אחד מהם תפוס |
+
+#### 🔴 ‏הרמה וכיבוי של שרת — ‏המתכון הזה, ‏לא `$!`
+
+`npx vite dev` ‏מריץ **‏שני** ‏תהליכים; `kill $!` ‏הורג את העטיפה ‏והילד ממשיך להחזיק
+‏את הפורט. ‏זה ייצר שרת יתום בסלייס הקודם.
+
+```bash
+P=5273
+ss -ltnH "sport = :$P" | grep -q . && echo "$P תפוס — עבור ל-5274/5277+. אל תהרוג תהליך זר."
+eval "$(fnm env --shell bash)"; fnm use 22
+: > /tmp/gate-dev.log                      # 🔴 חובה — ראה מלכודת 3
+NODE_OPTIONS=--dns-result-order=ipv4first npx vite dev --port $P --strictPort >> /tmp/gate-dev.log 2>&1 &
+for i in $(seq 1 40); do ss -ltnH "sport = :$P" | grep -q . && break; sleep 1; done
+ss -ltnpH "sport = :$P" | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u > /tmp/vite-$P.pids
+cat /tmp/vite-$P.pids
+until [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 "http://localhost:$P/")" = 200 ]; do sleep 1; done
+echo "root=200"
+
+# --- כיבוי ---
+xargs -r kill < /tmp/vite-$P.pids; sleep 3
+ss -ltnH "sport = :$P" | grep -q . && echo "עדיין תפוס" || echo "פורט $P שוחרר"
+```
+
+‏**‏מדידת מרדכי על המתכון הזה** (‏על ה-base): `pid 2679447` · `root=200` · ‏כיבוי → ‏שוחרר.
+‏המתנה **‏פעילה**, ‏לא `sleep` ‏קבוע: ‏זמן העלייה נמדד בין 1.8 ‏ל-11.6 ‏שנ' ‏על המכונה הזאת.
+
+> ⚠️ ‏אל תאמת "‏אפס יתומים"‏ ב-`pgrep -f 'vite dev --port 5273'` — ‏הוא מתאים את
+> ‏שורת-הפקודה של ה-`pgrep` ‏עצמו ‏ומחזיר התאמה גם כשאין שרת. ‏אימות אמיתי:
+> `ss -ltnH "sport = :$P"` ‏ריק.
+>
+> ❌ **`pkill` / `killall` ‏אסורים לחלוטין.**
+
+### 🔴 ‏שלוש מלכודות שכבר נשרפו — ‏אל תיפול בהן שוב
+
+1. **`GATE_PORT`, ‏לא `PORT`.** `$PORT` = `4213` ‏בסביבה ‏ושולח את השער לשרת זר.
+2. **`wrangler d1 migrations apply` ‏מדלג אחרי `DROP TABLE`** — ‏פנקס המיגרציות אינו
+   ‏מתאפס, ‏והוא מדפיס `✅ No migrations to apply!` ‏על DB ‏בלי טבלה. ‏להקמה/‏שחזור:
+   `d1 execute --file=migrations/0001_create_messages.sql`. (`gate-dedup.sh` ‏עושה
+   ‏בדיוק זאת בסעיף 2 — ‏ראה עובדה 5.)
+3. **‏שורת-שער שהשוותה `ERR == ERR` ‏עברה.** `chk` ‏נכשל עכשיו על `ERR` ‏בכל צד.
+   ‏אל תחזיר את זה. ‏באותה משפחה: `grep -c … || echo 0` — ‏ראה עובדה 4.
+
+### ‏אילוצים בלתי-ניתנים למשא-ומתן (‏פקודת-המשימה §3)
+
+1. 🔴 **‏אסור למחוק את קוד המדידה.** ‏הנחיית המשתמשת, ‏מפורשות. ‏לעטוף בדגלים
+   ‏(`DEBUG_WEBHOOK_RAW`, `DEBUG_RETRY_PROBE`), ‏כבוי כברירת מחדל, ‏כך שההחזרה היא
+   ‏שינוי משתנה סביבה — ‏לא שחזור קוד. **‏סעיף 5 ‏של השער תופס מחיקה.**
+2. **‏אין `--remote`.** ‏אף פקודת `wrangler` ‏שנוגעת בייצור.
+3. **‏אל תיגע ב-`src/lib/pure/zadarma-signature.ts`** — ‏הנתיב הנחתם כולל `/v1`.
+4. **‏אל תשנה את `migrations/0001_create_messages.sql`** ‏ואל תוסיף מיגרציה. ‏ראה §9 ‏ש"פ 1.
+
+### Reading list
+
+**must-read** (‏לפני שמתחילים):
+`plans/missions/dedup-by-provider.md` · `dev/gate-dedup.sh` (‏הוקשח ורץ — §0.6) ·
+`src/lib/server/db/{dedup,d1,mock,types,index}.ts` · `src/lib/server/db/mock.test.ts` ·
+`src/routes/api/webhook/[provider]/+server.ts` · `src/lib/server/providers/zadarma.ts` ·
+`migrations/0001_create_messages.sql`
+
+**reference** (‏בזמן עבודה):
+`src/lib/pure/phone.ts` (‏הערת-הפתיחה — ‏חוזה "‏מודול טהור"‏) ·
+`src/lib/pure/apiKey.test.ts` (‏סגנון הטסטים) · `src/lib/server/sms-service.ts` ·
+`src/lib/server/logger.ts` · `docs/decisions/inboxsms.md` ‏ו-`docs/decisions/InboxSMS.md` (‏שני קבצים, ‏הבדל-רישיות — ‏ידוע)
+
+### ‏מקורות חיצוניים
+
+**‏אין תלות חדשה.** ‏שני הספקים כבר ממומשים, ‏ואופי ההתנהגות שלהם **‏נמדד** ‏ולא נלקח
+‏מתיעוד — ‏פקודת-המשימה §8א. ‏מה שנמדד בייצור ‏ב-21-22/08 ‏ומחייב את העיצוב:
+
+| ‏טענה | ‏המדידה |
+|---|---|
+| ‏זדרמה **‏אינה משכפלת** | ‏יומן ה-SMS ‏של הטלפון: 7 ‏שליחות של `Test 05`; ‏הלוג: 7 ‏מסירות. ‏זיווג 1:1 ‏עם השהיה קבועה של ~2.3s |
+| ‏זדרמה **‏אינה מנסה שוב** | ‏שתי הודעות `RETRYPROBE`, **500 ‏בשתיהן**, 35 ‏דקות מעקב — ‏אפס מסירות חוזרות |
+| ‏**‏אין מזהה** ‏בזדרמה | 86 ‏שדות הושוו בין 7 ‏מסירות. 11 ‏משתנים — ‏כולם תשתית Cloudflare (`cf-ray`, TLS nonce, `wallTime`). `content-length: 128` ‏זהה בכולן |
+| ‏לימות **‏אין id, ‏אבל יש חותמת יציבה** | `GetIncomingSms` ‏מחזירה 4 ‏שדות: `source`, `destination`, `message`, `receive_date`. ‏החותמת **‏זהה בכל משיכה** |
+| ‏הדדופ הנוכחי **‏מזיק** | 7 ‏מסירות → **‏שורה אחת** ‏ב-D1 |
+
+⇒ **‏אין retry ‏ואין API ‏לשליפה חוזרת. ‏כל 500 ‏מה-webhook הוא הודעה שאבודה לתמיד.**
+‏זה לא ליטוש — ‏זו מניעת אובדן נתונים, ‏והוא הנימוק לכל §4 Commit 3.
+
+---
+
+## §0.5 — ‏עובדות מעוגנות
+
+> ‏כל שורה כאן ‏הורצה במכונה הזאת ב-2026-08-22 ‏על קצה ענף-ההרצה ‏ע"י מרדכי.
+> ‏הפקודה והפלט מובאים כלשונם. **‏מה שאין כאן — ‏אינו עובדה, ‏גם אם הוא נשמע סביר.**
+
+| # | ‏טענה | ‏הפקודה | ‏הפלט |
+|---|---|---|---|
+| 1 | 🔴 **‏הסכימה מכילה `UNIQUE(source, receive_date, provider)`** — ‏אילוץ ברמת-הטבלה, ‏קיים מ-`0001` | `cat migrations/0001_create_messages.sql` | `UNIQUE(source, receive_date, provider)` (‏שורה 9) |
+| 2 | 🔴 **‏האילוץ הזה בולע שתי הודעות ‏*‏שונות*‏ ‏מאותו שולח באותה חותמת** | `INSERT OR IGNORE … VALUES ('A-…',…,'2099-01-01T00:00:00.000Z','yemot'),('B-…',…,‏אותה חותמת,'yemot')` ‏ואז `SELECT message …` | `שורות שנשמרו: ['A-uniqprobe-2680172']` — **`B` ‏נעלמה בשקט** |
+| 3 | ‏בפועל, ‏ב-53 ‏שורות ימות אמיתיות — **‏אפס התנגשויות כאלה** | `SELECT source, receive_date, count(*) n, count(DISTINCT message) dm … GROUP BY source, receive_date HAVING n>1 OR dm>1` ‏(‏וגם ‏בגרעיניות ‏דקה) | `"results": []` ‏בשתי השאילתות. ‏טווח הנתונים: `2025-05-26 13:57:26` ‏עד `2026-08-16 13:10:02`; `max(length(message))=103` ⇒ ‏ימות מאחדת ‏SMS ‏מרובה-מקטעים ‏לשורה אחת |
+| 4 | 🔴 **`grep -c PAT file \|\| echo 0` ‏מחזיר `"0\n0"` ‏כשהקובץ קיים ואין התאמות** ‏— ‏כלומר בדיוק במצב-ההצלחה — **‏וכשהקובץ חסר הוא מחזיר `0` ‏ועובר ריק** | `v="$(grep -c 'WEBHOOK_RAW' /tmp/empty-probe.log 2>/dev/null \|\| echo 0)"` ‏על קובץ ריק, ‏ואז על קובץ שאינו קיים | `value=[0`↵`0]` → `NOT-EQUAL-0` · `value2=[0]` → `EQUALS-0` |
+| 5 | 🔴 **‏כשטבלת `messages` ‏חסרה, ‏ה-webhook מחזיר 500** — ‏זה מסלול-אובדן-ההודעה | `curl` ‏חתום ‏לפני `DROP TABLE`, ‏אחריו, ‏ואז `d1 execute --file=migrations/0001…` | `לפני DROP → HTTP=200` · `אחרי DROP → HTTP=500` · `execute --file exit=0` · `שורות אחרי שחזור: [{'n': 0}]` |
+| 6 | 🔴 **‏משתנה-סביבה בהשקה גובר על `.env` ‏ומגיע ל-`$env/dynamic/private`** — end-to-end, ‏לא בקריאת-קוד | ‏שרת על 5274 ‏עם `ZADARMA_ALLOWED_IPS=1.2.3.4`, ‏ואותו POST ‏חתום ‏לשני השרתים | `עם ZADARMA_ALLOWED_IPS=1.2.3.4 בהשקה → 401` · `לשם השוואה, שרת 5273 → 200` |
+| 7 | 🔴 **‏סעיף 4 ‏של השער עבר ריק**: ‏ב-D1 ‏שכבר מכיל את 53 ‏שורות ימות, ‏שתי קריאות `/api/sync` ‏מחזירות `inserted=0` | `curl -X POST … /api/sync` ‏על ה-base | `inserted= 0  errors= []`. ‏ואחרי `DELETE … provider='yemot'`: `inserted= 53  errors= []` |
+| 8 | ‏בסיס נקי | `npm run check` · `npm run test:unit` · `npm run build` (Node 22) | `svelte-check found 0 errors and 0 warnings` · `# pass 68 # fail 0` · `✓ built in 7.63s` + `✔ done` |
+| 9 | `gate-m2m-api.sh` **‏ירוק על ה-base** ⇒ ‏שער אי-רגרסיה תקף | `GATE_PORT=5273 ./dev/gate-m2m-api.sh` | ‏כל הסעיפים `✓` · `GATE: PASS` |
+| 10 | 🔴 **`gate-webhook.sh` ‏שורה 3 ‏קידדה את הבאג עצמו** — "‏מסירה חוזרת אינה מכפילה"‏, `N2=1` | `GATE_PORT=5273 ./dev/gate-webhook.sh` ‏על ה-base (‏לפני התיקון) | `POST #2 → HTTP 200 · rows(T) → 1   (דרוש 200 ו-1)` · `GATE: PASS` |
+| 11 | ‏מסלול-הכתיבה ‏במסד: `insertMessage` ‏נקרא **‏רק** ‏מה-webhook, `insertMessages` ‏**‏רק** ‏מהמשיכה | `grep -rn "insertMessage\|insertMessages" src/` | `insertMessage` → `routes/api/webhook/[provider]/+server.ts:93` · `insertMessages` → `sms-service.ts:61` |
+
+### ‏המסקנה המחייבת ‏מ-1, ‏מ-2 ‏ומ-3
+
+‏פקודת-המשימה §8ב ‏מבקשת שדדופ ימות יהיה **‏מדויק** ‏על
+`(provider, source, destination, message, receive_date)`. ‏האילוץ שכבר בסכימה
+‏הוא **‏שלישייה**, ‏והוא **‏מכיל** ‏את החמישייה: ‏כל כפילות-חמישייה היא בהכרח גם
+‏כפילות-שלישייה. ‏מכאן שתי מסקנות שחייבות להיכנס לקוד:
+
+1. **‏אל תוסיף פרדיקט חמישייה ב-SQL ‏של `insertMessages`.** ‏הוא לא יוכל לדחות דבר
+   ‏שהאילוץ לא דוחה ⇒ ‏שורת-קוד שאי אפשר להפיל, ‏בדיוק הדפוס שהפרויקט הזה נלחם בו.
+   **‏מפתח-הדדופ של ימות הוא האילוץ**, ‏והקוד יאמר זאת בהערה.
+2. **‏האילוץ חל גם על זדרמה**, ‏ושם הוא **‏כן** ‏יכול לבלוע (‏עובדה 2): ‏שתי מסירות
+   ‏שנוחתות באותה מילישנייה חולקות `source` ‏ו-`receive_date` (‏שנגזר מ-`Date.now()`
+   ‏בזמן הפרסור — `zadarma.ts:163`). "‏כל webhook = ‏הודעה"‏ ‏מחייב לטפל בזה
+   ‏(Commit 2, `insertWithBump`) ‏ולא להסתפק ב-`INSERT OR IGNORE` ‏אילם.
+
+‏הפער מ-§8ב ‏(‏שלישייה ‏במקום ‏חמישייה) **‏מודע ‏ומתועד** — ‏ראה §9 ‏ש"פ 1.
+
+---
+
+## §0.6 — ‏השערים: ‏מה תוקן בהם, ‏ולמה הם אדומים כמו שצריך
+
+**‏אליעזר: ‏אל תכתוב שער חדש ‏ואל תשכתב את הקיימים.** ‏שניהם מקומטים בענף-ההרצה
+(`2bb87a9`, `21808df`). ‏אם שורה נראית לך שגויה — §7.
+
+### `dev/gate-dedup.sh` — ‏שלושה פגמים תוקנו, ‏שני סעיפים נוספו
+
+| # | ‏הפגם בגרסה המקורית | ‏מה נעשה | ‏הראיה |
+|---|---|---|---|
+| 1 | 🔴 **‏שורה 3 ‏לא יכלה לעבור לעולם.** `grep -c … \|\| echo 0` ‏מחזיר `"0\n0"` ‏במצב-ההצלחה ‏(‏קובץ קיים, ‏אפס התאמות) ⇒ `chk` ‏משווה `"0\n0"` ‏ל-`"0"` ‏ונופל. ‏ובקובץ חסר ‏הוא מחזיר `0` ‏ועובר ריק — ‏כלומר `GATE_PORT` ‏שגוי ‏היה מייצר ‏ירוק כוזב | ‏עזרת `cnt()`: `ERR` ‏אם הלוג חסר, ‏אחרת `grep -cE` ‏בלי fallback. ‏בנוסף — ‏**‏חלון-שורות**: ‏השער סופר רק מה שנוסף ללוג ‏מתחילת הריצה ‏(`FROM=$(wc -l …)+1`), ‏כך שלוג ישן לא ‏משתיק ולא מרעיל | ‏עובדה 4 |
+| 2 | 🔴 **‏סעיף 4 (‏ימות) ‏עבר ריק.** ‏ה-D1 ‏המקומי כבר מכיל את 53 ‏השורות ⇒ ‏שתי הקריאות מחזירות `inserted=0` ‏ו-`A1=A2` ‏מתקיים ‏בלי ששום מסלול-הכנסה רץ. ‏אם ימות לא נגישה — ‏אותו ירוק | ‏הסעיף ‏מנקה `provider='yemot'`, ‏ואז דורש **‏שתי** ‏שורות: `סנכרון ראשון הכניס שורות` (A1 > B4) ‏ורק אז `A1 = A2` | ‏עובדה 7 |
+| 3 | 🔴 **‏חור אנטי-מחיקה.** ‏סעיף 3 ‏("‏אין סמני-מדידה בלוג"‏) ‏עובר **‏גם אם קוד המדידה נמחק** — ‏וזו הפרת האילוץ ‏מס' 1 ‏של פקודת-המשימה | **‏סעיף 5 ‏חדש**: ‏השער מרים בעצמו שרת שני על `GATE_PORT2` ‏עם `DEBUG_WEBHOOK_RAW=1 DEBUG_RETRY_PROBE=1`, ‏ודורש ש-`WEBHOOK_RAW` ‏ו-`ZADARMA_PROBE_PAYLOAD` ‏יופיעו בלוג ‏ו-`RETRYPROBE` ‏יחזיר 500. ‏מכבה רק PIDs ‏שהוא השיק | §3.1 ‏של פקודת-המשימה |
+| 4 | ‏סעיף 3 ‏חיפש `WEBHOOK_RAW` ‏בלבד, ‏בעוד `zadarma.ts` ‏מדפיס עוד **‏שני** ‏פרובים ‏עם תוכן ההודעה ‏והחתימה | ‏התבנית היא `WEBHOOK_RAW\|ZADARMA_PROBE_SIG\|ZADARMA_PROBE_PAYLOAD\|RETRYPROBE_500` | `zadarma.ts:97,141` |
+| 5 | ‏"‏לעולם לא 500"‏ ‏נבדק רק על **‏קלט פגום** — ‏ולא על **‏כשל כתיבה**, ‏שהוא המסלול היחיד שבו 500 = ‏הודעה אבודה | ‏שורה חדשה בסעיף 2: `DROP TABLE` → POST → ‏חייב 200 → ‏שחזור ב-`execute --file`. ‏נמדד 500 ‏על ה-base | ‏עובדה 5 |
+
+**‏הרצה על ה-base** (‏קצה ענף-ההרצה, ‏שרת פיתוח על 5273) — ‏הפלט המלא, ‏כלשונו:
+
+```
+PORT=5273 · DBGPORT=5275 · LOG=/tmp/gate-dev.log (משורה 372) · SECRET len=20 · KEY len=15 · RUN=2682075
+--- 1. זדרמה: כל מסירה נשמרת (אין דדופ) ---
+    ✗ שלוש מסירות → שלוש שורות 1 (צפוי 3)
+--- 2. ה-webhook לעולם לא 500 ---
+    ✓ גוף שאינו form → 4xx               400
+    ✓ result פגום → 200                      200
+    ✗ טקסט RETRYPROBE נשמר כרגיל      500 (צפוי 200)
+    ✗ כתיבת D1 שנכשלת → 200           500 (צפוי 200)
+--- 3. מדידה כבויה כברירת מחדל ---
+    ✗ אין סמני-מדידה בלוג          17 (צפוי 0)
+--- 4. ימות: סנכרון ראשון מכניס, שני לא מכפיל ---
+    ✓ סנכרון ראשון הכניס שורות yes
+    ✓ סנכרון שני לא מוסיף שורות 53
+--- 5. מדידה נדלקת בדגל (הקוד עטוף, לא מחוק) ---
+    ✓ DEBUG_WEBHOOK_RAW=1 → WEBHOOK_RAW בלוג yes
+    ✓ DEBUG_WEBHOOK_RAW=1 → פרובי זדרמה בלוג yes
+    ✓ DEBUG_RETRY_PROBE=1 → RETRYPROBE נותן 500 500
+GATE: FAIL
+EXIT=1
+```
+
+**11 ‏שורות: 4 ‏אדומות, 7 ‏ירוקות.** ‏האדומות הן בדיוק מה שהסלייс משנה.
+‏הירוקות הן **‏אי-רגרסיה במכוון**, ‏ובכללן סעיף 5 ‏— ‏שירוק על ה-base ‏מעצם הגדרתו
+‏(‏שם קוד המדידה עדיין ‏בלתי-מותנה) ‏ותפקידו ליפול ‏אם אליעזר **‏ימחק** ‏אותו.
+‏המוטציה שמוכיחה זאת היא M4 (§5).
+
+### `dev/gate-webhook.sh` — ‏שורה 3 ‏הופכה
+
+‏שורת-השער של הסלייס הקודם, `rows(T) → 1` ‏אחרי מסירה שנייה, ‏**‏קידדה את הבאג**:
+‏זה בדיוק המנגנון שבלע שש הודעות אמיתיות בייצור. ‏אחרי המדידות של §8א ‏מסירה שנייה
+‏היא **‏הודעה שנייה** ⇒ `N2=2`. ‏הפלט על ה-base ‏אחרי ההיפוך — ‏אדום בשורה 3 ‏בלבד:
+
+```
+--- שורה 3: מסירה חוזרת נשמרת (זדרמה — אין דדופ) ---
+    POST #2 → HTTP 200 · rows(T) → 1   (דרוש 200 ו-2)
+…
+GATE: FAIL
+```
+
+‏שורות 1, 4-8 ‏ירוקות ‏ונשארות כיסוי-אי-רגרסיה (‏בפרט 6 ‏ו-7: `source`/`destination`
+‏עדיין מבחינים בין הודעות).
+
+---
+
+## §1 — ‏מטרה
+
+‏אחרי הסלייס, ‏הודעת SMS ‏שהגיעה לתיבה **‏מופיעה בה**. ‏שתי מסירות של אותו טקסט
+‏מאותו שולח, ‏דקה זו אחר זו, ‏הן שתי שורות — ‏כי אצל זדרמה ‏מסירה שנייה היא באמת
+‏הודעה שנייה. ‏במקביל, ‏משיכה חוזרת מימות עדיין לא מכפילה כלום. ‏ובקצה השני:
+‏webhook שנתקל בתקלה פנימית לא מחזיר 500 ‏ולא מאבד את ההודעה בשקט — ‏הוא רושם
+‏את הגוף המלא ללוג ‏ומחזיר 200.
+
+---
+
+## §2 — Scope
+
+| ‏פיצ'ר | ‏כן/לא | ‏לאן |
+|---|---|---|
+| ‏הפרדת מדיניות הדדופ ‏לפי מסלול (webhook ‏מול משיכה) | ✅ | ‏בסלייס הזה |
+| ‏מחיקת `DEDUP_WINDOW_MS` ‏ו-`dedupCutoff` | ✅ | ‏בסלייס הזה |
+| ‏טיפול בהתנגשות `UNIQUE` ‏במסלול ה-webhook (`insertWithBump`) | ✅ | ‏בסלייс הזה |
+| ‏הקשחת ה-webhook: ‏לעולם לא 500 | ✅ | ‏בסלייс הזה |
+| ‏עטיפת קוד המדידה בדגלים | ✅ | ‏בסלייс הזה |
+| **‏מחיקת קוד המדידה** | ❌ | **‏אסור** — §3.1 ‏של פקודת-המשימה |
+| ‏שינוי `UNIQUE(source, receive_date, provider)` ‏בסכימה | ❌ | ‏מחוץ ל-scope (§2 ‏של פקודת-המשימה) + §9 ‏ש"פ 1 |
+| ‏מיגרציה חדשה ‏מכל סוג | ❌ | ‏כנ"ל |
+| ‏הפרדת ה-webhook ל-Worker נפרד | ❌ | ‏מחוץ ל-scope |
+| ‏פריסה לייצור | ❌ | ‏סלייс אחר. ‏שש ההודעות שנבלעו **‏אינן ניתנות לשחזור** |
+| ‏שינוי UI / ‏רכיבי Svelte | ❌ | ‏אין UI ‏חדש ⇒ ‏אין פריוויו |
+
+> ‏זו לא טבלת TODO. ‏זו הגנה מ-scope creep.
+
+---
+
+## §3 — Architecture diagram
+
+```
+                    POST /api/webhook/zadarma                 POST /api/sync
+                              │                                     │
+                              ▼                                     ▼
+        ┌──────────────────────────────────────┐        ┌───────────────────────┐
+        │ routes/api/webhook/[provider]        │        │ sms-service           │
+        │   ① rawBody = clone().text()         │        │   pullProviders()     │
+        │   ② if (isDebugOn(DEBUG_WEBHOOK_RAW))│ ← עטוף │                       │
+        │        log WEBHOOK_RAW               │        └───────────┬───────────┘
+        │   ③ if (isDebugOn(DEBUG_RETRY_PROBE) │ ← עטוף             │
+        │        && raw~RETRYPROBE) → 500      │   (מחוץ ל-try!)    │
+        │   ④ try { …verify/parse/save… }      │ ← חדש              │
+        │     catch → log WEBHOOK_SAVE_FAILED  │                     │
+        │             + גוף מלא → **200**      │                     │
+        └───────────────────┬──────────────────┘                     │
+                            │ insertMessage()                        │ insertMessages()
+                            ▼                                        ▼
+        ┌────────────────────────────────────┐   ┌─────────────────────────────────┐
+        │ D1MessageStore.insertMessage       │   │ D1MessageStore.insertMessages   │
+        │ ⛔ אין דדופ. כל מסירה = שורה       │   │ 🔑 INSERT OR IGNORE — האילוץ    │
+        │ insertWithBump(rd, attempt)        │   │    UNIQUE(source,receive_date,  │
+        │  ├ הצליח → סיום                    │   │    provider) **הוא** המפתח.     │
+        │  ├ UNIQUE תפוס → rd+1ms, שוב       │   │    ללא שינוי מהיום.             │
+        │  └ 3 כישלונות → log DROPPED        │   └─────────────────────────────────┘
+        └────────────────────────────────────┘
+                            │
+                            ▼
+        ┌────────────────────────────────────────────────────────────────┐
+        │ db/dedup.ts  ← נכתב מחדש                                       │
+        │   נמחק:  DEDUP_WINDOW_MS · dedupCutoff() · DEDUP_COLUMNS       │
+        │   נוסף:  UNIQUE_COLUMNS · uniqueTuple() · bumpReceiveDate()    │
+        │          insertWithBump() · MAX_INSERT_ATTEMPTS                │
+        │   טהור — נטען ישירות ב-node --test (יבוא יחסי עם .ts)          │
+        └────────────────────────────────────────────────────────────────┘
+
+        pure/debugFlags.ts  ← חדש:  isDebugOn(value) === (value === '1')
+```
+
+**‏המסלול הוא המדיניות.** ‏אין `switch (provider)` ‏בקוד: `insertMessage` ‏נקרא רק
+‏מה-webhook (push) ‏ו-`insertMessages` ‏רק מהמשיכה (pull) — ‏עובדה 11. ‏מיפוי 1:1
+‏לספקים היום. ‏ספק push ‏חדש שיזדקק לדדופ ‏יהיה תוספת מפורשת, ‏לא ברירת מחדל.
+
+---
+
+## §4 — Commits ‏בסדר
+
+### Commit 1 — ‏דגלי-מדידה, ‏מודול טהור (approach: **tdd**)
+
+**‏קבצים חדשים**:
+- `src/lib/pure/debugFlags.ts`
+- `src/lib/pure/debugFlags.test.ts`
+
+**API skeleton** (‏החתימה המדויקת — ‏אסור לשנות):
+
+```ts
+/**
+ * דגלי-מדידה. פקודת-המשימה §8ג: הדגל כבוי כשהמשתנה חסר או אינו `1`.
+ * מודול טהור — ראו את הערת-הפתיחה ב-`phone.ts`.
+ */
+export function isDebugOn(value: string | undefined): boolean;
+```
+
+**‏מימוש**: `return value === '1';` — ‏השוואה מדויקת, ‏בלי `trim`, ‏בלי `Boolean()`,
+‏בלי `'true'`. ‏פקודת-המשימה נועלת את זה: "‏שניהם כבויים כשהמשתנה חסר או אינו `1`"‏.
+
+**‏טסטים (‏נכתבים ראשונים, ‏נופלים, ‏ואז המימוש)** — ‏בסגנון `apiKey.test.ts`,
+‏יבוא `from './debugFlags.ts'` (‏סיומת חובה):
+
+| # | ‏קלט | ‏צפוי |
+|---|---|---|
+| 1 | `'1'` | `true` |
+| 2 | `undefined` | `false` |
+| 3 | `''` | `false` |
+| 4 | `'0'` | `false` |
+| 5 | `'true'` | `false` |
+| 6 | `' 1'` ‏ו-`'1 '` | `false` (‏רווח אינו מנוקה — ‏במכוון) |
+| 7 | `'11'` | `false` |
+
+**Verification**: `npm run test:unit` ‏עובר · `npm run check` ‏נשאר 0/0.
+
+---
+
+### Commit 2 — ‏מדיניות דדופ לפי מסלול (approach: **tdd**)
+
+**‏קבצים שמשתנים**:
+- `src/lib/server/db/dedup.ts` — **‏נכתב מחדש**
+- `src/lib/server/db/d1.ts` — `insertMessage` ‏בלבד; `insertMessages` **‏לא נגע**
+- `src/lib/server/db/mock.ts` — `insertMessage` ‏ו-`violatesUnique`; `insertMessages` **‏לא נגע**
+- `src/lib/server/db/mock.test.ts` — ‏טסט 1 ‏מתהפך + ‏שלושה חדשים
+
+**‏קובץ חדש**:
+- `src/lib/server/db/dedup.test.ts`
+
+**DELETE block**:
+> DELETE ‏מ-`src/lib/server/db/dedup.ts`: ‏הקבועים ‏והפונקציות
+> `DEDUP_WINDOW_MS` (grep anchor: `DEDUP_WINDOW_MS`), `dedupCutoff` (anchor: `export function dedupCutoff`),
+> `DEDUP_COLUMNS` (anchor: `export const DEDUP_COLUMNS`), `DedupTuple`, `dedupTuple`.
+> ‏אחרי הקומיט: `grep -rn 'DEDUP_WINDOW_MS\|dedupCutoff\|dedupTuple\|DEDUP_COLUMNS' src/` **‏ריק**.
+> (`docs/` ‏ו-`plans/` ‏מזכירים אותם היסטורית — ‏אל תיגע בהם ‏חוץ מ-`walkthrough.md` ‏בקומיט 4.)
+
+**API skeleton של `dedup.ts`** (‏החתימות מדויקות; ‏ההערות הן חלק מהתוצר):
+
+```ts
+import type { Message } from '$lib/types';
+
+/**
+ * מדיניות הדדופ — לפי **מסלול**, לא היוריסטיקה משותפת (פקודת-המשימה §8ב).
+ *
+ * זדרמה (webhook / push): מוסרת כל הודעה **פעם אחת** ואינה מנסה שוב — נמדד
+ *   בייצור: 7 שליחות ↔ 7 מסירות, ושתי מסירות שקיבלו 500 לא חזרו ב-35 דקות.
+ *   ⇒ **אין דדופ.** כל webhook הוא הודעה. הדדופ הקודם (השוואת תוכן בחלון של
+ *   10 דקות) בלע שש הודעות אמיתיות בייצור.
+ *
+ * ימות (משיכה / pull): מחזירה את 100 האחרונות בכל משיכה, עם `receive_date`
+ *   **זהה בכל משיכה** ⇒ דדופ **מדויק על מפתח**, לא על חלון-זמן.
+ *
+ * 🔴 מפתח-הדדופ של ימות הוא `UNIQUE(source, receive_date, provider)` שבסכימה
+ * (`migrations/0001`), ולא החמישייה ש-§8ב מונה. השלישייה **מכילה** את החמישייה:
+ * כל כפילות-חמישייה היא גם כפילות-שלישייה. לכן פרדיקט חמישייה ב-SQL לא יוכל
+ * לדחות דבר שהאילוץ לא דוחה — שורת-קוד שאי אפשר להפיל. **אל תוסיף אותו.**
+ * הכיוון ההפוך אינו נכון (שתי הודעות שונות מאותו שולח באותה חותמת נבלעות),
+ * והחלפת האילוץ מחייבת בניית-טבלה-מחדש — מחוץ ל-scope. ראו §9 ש"פ 1 בבריף.
+ */
+export const UNIQUE_COLUMNS = ['source', 'receive_date', 'provider'] as const;
+
+export type UniqueTuple = Record<(typeof UNIQUE_COLUMNS)[number], string>;
+
+export function uniqueTuple(m: Message, provider: string): UniqueTuple;
+
+/** מספר הניסיונות המרבי להכנסת מסירת-webhook יחידה. */
+export const MAX_INSERT_ATTEMPTS = 3;
+
+/**
+ * מקדם חותמת **ISO-Z** במילישניות. מחרוזת שאינה ISO-Z (למשל הפורמט הערום של
+ * ימות, `2026-08-16 13:10:02`) מוחזרת **כמות שהיא** — פרסינג שלה תלוי-TZ
+ * וסוטה ב-3 שעות בין המכונה הזאת לבין ריצת Workers.
+ */
+export function bumpReceiveDate(iso: string, ms?: number): string;
+
+/**
+ * 🔴 האילוץ חל גם על זדרמה, ושם הוא **כן** יכול לבלוע: שתי מסירות שנוחתות
+ * באותה מילישנייה חולקות `source` ו-`receive_date` (שנגזר מ-`Date.now()`
+ * ב-`zadarma.ts`). "כל webhook = הודעה" מחייב לטפל.
+ *
+ * מריץ את `attempt` עד `MAX_INSERT_ATTEMPTS` פעמים; אחרי כל דחייה החותמת
+ * מקודמת במילישנייה. מחזיר את החותמת **שנשמרה בפועל**, או `null` אם כולן נדחו.
+ * אם הקידום אינו מזיז את המחרוזת (קלט שאינו ISO-Z) — עוצר מיד, בלי לולאה עקרה.
+ */
+export function insertWithBump(
+	receiveDate: string,
+	attempt: (receiveDate: string) => Promise<boolean>
+): Promise<string | null>;
+```
+
+> **‏יבואים**: `dedup.ts` ‏מייבא **‏רק** `import type { Message }` — ‏יבוא-טיפוס נמחק
+> ‏ב-type-stripping, ‏ולכן הקובץ נטען ישירות ב-`node --test`. `d1.ts`/`mock.ts` ‏מייבאים
+> ‏ממנו **‏עם סיומת**: `from './dedup.ts'`. ‏אל תוסיף ל-`dedup.ts` ‏או ל-`mock.ts` ‏יבוא
+> ‏ערכי מ-`$lib/*` ‏או מ-`../logger` — ‏זה שובר את `node --test`.
+
+**`d1.ts` — `insertMessage` ‏בלבד**:
+
+```ts
+async insertMessage(message: Message, provider: string): Promise<void> {
+    // ⛔ אין דדופ במסלול ה-webhook. ראו את הערת-הפתיחה ב-dedup.ts.
+    const sql =
+        'INSERT OR IGNORE INTO messages (message, source, destination, receive_date, provider) ' +
+        'VALUES (?, ?, ?, ?, ?)';
+    const stored = await insertWithBump(message.receive_date, async (rd) => {
+        const res = await this.db.prepare(sql)
+            .bind(message.message, message.source, message.destination, rd, provider).run();
+        return res.meta.changes > 0;
+    });
+    if (stored === null) {
+        dbLogger.error({ provider, source: message.source, receive_date: message.receive_date },
+            'WEBHOOK_INSERT_DROPPED');
+        return;
+    }
+    if (stored !== message.receive_date) {
+        dbLogger.warn({ provider, from: message.receive_date, to: stored },
+            'התנגשות UNIQUE — החותמת קודמה');
+    }
+}
+```
+
+- `dbLogger` ‏מיובא ‏מ-`'../logger'` (‏בלי סיומת — ‏מוסכמת הריפו לקבצי שרת).
+  `d1.ts` **‏אינו** ‏נטען ב-`node --test`, ‏אז זה בטוח.
+- `res.meta.changes` — ‏אותו שדה ש-`insertMessages` ‏כבר משתמש בו ‏(`d1.ts:39`).
+- **`insertMessages` ‏נשאר בית-בית כפי שהוא**, ‏פרט להערה קצרה מעליו:
+  "‏מפתח-הדדופ הוא האילוץ `UNIQUE(source, receive_date, provider)`. **‏לא** ‏מקדמים
+  ‏כאן חותמת — ‏קידום היה הופך כל משיכה חוזרת ל-53 ‏שורות חדשות."‏
+
+**`mock.ts`**:
+
+```ts
+private violatesUnique(m: Message, provider: string): boolean {
+    const t = uniqueTuple(m, provider);
+    return this.messages.some((x) =>
+        UNIQUE_COLUMNS.every((c) => uniqueTuple(x, x.provider)[c] === t[c]));
+}
+
+/** מסירה בודדת (webhook) — **אין דדופ**. רק האילוץ, ואיתו קידום-חותמת. */
+async insertMessage(message: Message, provider: string): Promise<void> {
+    await insertWithBump(message.receive_date, async (rd) => {
+        const candidate = { ...message, receive_date: rd };
+        if (this.violatesUnique(candidate, provider)) return false;
+        this.push(candidate, provider);
+        return true;
+    });
+}
+```
+
+`insertMessages` **‏לא נגע**.
+
+**‏טסטים חדשים ב-`dedup.test.ts`** (‏יבוא `from './dedup.ts'`):
+
+| # | ‏מקרה | ‏צפוי |
+|---|---|---|
+| 1 | `bumpReceiveDate('2026-08-22T14:34:25.666Z')` | `'2026-08-22T14:34:25.667Z'` |
+| 2 | `bumpReceiveDate('2026-08-22T14:34:25.666Z', 5)` | `'2026-08-22T14:34:25.671Z'` |
+| 3 | `bumpReceiveDate('2026-08-16 13:10:02')` — ‏הפורמט הערום של ימות | ‏מוחזר **‏כמות שהוא** |
+| 4 | `bumpReceiveDate('שלום')` | ‏מוחזר כמות שהוא |
+| 5 | `insertWithBump` ‏כשהניסיון הראשון מצליח | ‏מחזיר את החותמת המקורית · ‏`attempt` ‏נקרא **‏פעם אחת** |
+| 6 | ‏החותמת הראשונה תפוסה | ‏מחזיר `+1ms` · ‏שתי קריאות |
+| 7 | ‏שתי חותמות תפוסות | ‏מחזיר `+2ms` · ‏שלוש קריאות |
+| 8 | ‏הכול תפוס | `null` · **‏בדיוק `MAX_INSERT_ATTEMPTS`** ‏קריאות |
+| 9 | ‏חותמת שאינה ISO-Z ‏שנדחית | `null` · **‏קריאה אחת בדיוק** (‏אין לולאה עקרה) |
+
+> ‏טסט 3 ‏הוא מה שמחזיק את `TZ=UTC npm run test:unit` ‏זהה ל-`TZ=Asia/Jerusalem`.
+
+**‏שינויי `mock.test.ts`**:
+
+| # | ‏מה | ‏למה |
+|---|---|---|
+| ‏טסט 1 | 🔴 **‏מתהפך**: "‏אותה הודעה פעמיים, `receive_date` ‏שונה בשנייה"‏ → ‏מ-1 ‏שורה ל-**2 ‏שורות**. ‏שנה גם את הכותרת | ‏זה הבאג עצמו |
+| ‏טסט 6 | ‏הכותרת "‏מחוץ לחלון"‏ מאבדת משמעות — ‏נסח כ"‏אותה הודעה שעה אחרי → 2 ‏שורות"‏ ‏ומחק את הערת-`dedupCutoff` ‏שמעליו | ‏אין יותר חלון |
+| ‏טסטים 2-5, 7, 8 | ‏ללא שינוי בערכים | ‏אי-רגרסיה |
+| **‏חדש 9** | `insertMessage` ‏×2 ‏עם **‏אותה** `receive_date` ‏ואותו שולח, ‏טקסט שונה | 2 ‏שורות; ‏השנייה נושאת חותמת `+1ms` |
+| **‏חדש 10** | `insertMessage` ‏×4 ‏עם אותו תוכן ‏וחותמות שונות | 4 ‏שורות |
+| **‏חדש 11** | `insertMessages` ‏(‏ימות) ‏×2 ‏עם אותה רשימה בדיוק | ‏סה"כ ‏שורות = ‏אורך הרשימה; ‏הקריאה השנייה מחזירה `0` |
+
+**Verification**:
+
+```bash
+npm run test:unit && TZ=UTC npm run test:unit && npm run check
+```
+
+---
+
+### Commit 3 — ‏ה-webhook: ‏דגלים, ‏ולעולם לא 500 (approach: **integration** — ‏השער)
+
+**‏קבצים שמשתנים**:
+- `src/routes/api/webhook/[provider]/+server.ts`
+- `src/lib/server/providers/zadarma.ts` — ‏שני הפרובים ‏בלבד
+- `.env.example` — ‏תיעוד שני הדגלים
+
+**‏מבנה ה-POST החדש** (‏הסדר קריטי):
+
+```ts
+export const POST: RequestHandler = async (event) => {
+    const { request, params, getClientAddress } = event;
+
+    // 🔬 RAW — נקרא תמיד (הגוף דרוש גם למסלול-הכשל למטה), נרשם רק בדגל.
+    let rawBody = '';
+    try {
+        rawBody = await request.clone().text();
+    } catch (e) {
+        rawBody = `<לא ניתן לקרוא: ${e instanceof Error ? e.message : 'unknown'}>`;
+    }
+    if (isDebugOn(env.DEBUG_WEBHOOK_RAW)) {
+        apiLogger.info({ /* ...בדיוק כפי שהיה היום... */ }, 'WEBHOOK_RAW');
+    }
+
+    // 🔬 RETRYPROBE — 500 מאולץ. **מחוץ ל-try** במכוון: זה 500 מכוון, ואסור
+    // שה-catch יהפוך אותו ל-200. כבוי כברירת מחדל.
+    if (isDebugOn(env.DEBUG_RETRY_PROBE) && rawBody.includes('RETRYPROBE')) {
+        apiLogger.info({ cfRay: request.headers.get('cf-ray') }, 'RETRYPROBE_500');
+        return new Response('probe: forced failure', { status: 500 });
+    }
+
+    try {
+        // ...כל הגוף הקיים היום, בית-בית: getWebhookProvider → 404 · formData → 400 ·
+        //    handleEcho · verifyWebhook → 401 · parseWebhook → 200 · getDB().insertMessage → OK
+    } catch (error) {
+        // 🔴 500 מה-webhook = הודעה שאבודה לתמיד: אין retry ואין API לשליפה חוזרת
+        // (פקודת-המשימה §8א). הגוף המלא נרשם **בלי תלות בדגל** — הוא הראיה היחידה
+        // שנשארת מהודעה שלא נכנסה ל-D1.
+        apiLogger.error({
+            provider: params.provider,
+            error: error instanceof Error ? error.message : 'unknown',
+            body: rawBody,
+            clientIP: getClientAddress()
+        }, 'WEBHOOK_SAVE_FAILED');
+        return new Response('OK');   // ← לעולם לא 500
+    }
+};
+```
+
+- `isDebugOn` ‏מיובא ‏`from '$lib/pure/debugFlags'` (**‏בלי סיומת** — ‏מוסכמת הריפו
+  ‏ליבוא `$lib/pure/*` ‏מ-`routes/` ‏ומ-`server/`).
+- `env` ‏מיובא ‏`from '$env/dynamic/private'`.
+- **‏הקודים הקיימים לא משתנים**: 404 ‏לספק לא מוכר, 400 ‏לגוף שאינו form, 401 ‏לאימות
+  ‏שנכשל, 200 ‏לפרסור שנכשל. ‏רק **‏חריגה** ‏הופכת מ-500 ‏ל-200.
+- `GET` ‏לא נגע.
+
+**`zadarma.ts` — ‏שני הפרובים ‏בלבד** (‏אנקרים ל-grep):
+
+| ‏אנקר | ‏מה עושים |
+|---|---|
+| `'ZADARMA_PROBE_SIG'` (‏שורה ~97) | ‏עוטפים את קריאת ה-`apiLogger.info` ‏ב-`if (isDebugOn(env.DEBUG_WEBHOOK_RAW)) { … }`. **‏ההערה `// 🔬 מדידה זמנית` ‏נשארת.** |
+| `'ZADARMA_PROBE_PAYLOAD'` (‏הקריאה ‏פותחת ‏בשורה ~141, ‏הסמן ‏ב-145) | ‏כנ"ל |
+
+> **‏למה שניהם תחת `DEBUG_WEBHOOK_RAW` ‏ולא תחת דגל שלישי**: ‏פקודת-המשימה §8ג ‏מונה
+> ‏**‏שני** ‏דגלים ‏בדיוק. ‏שניהם רושמים ‏גוף-גולמי/‏חתימה של אותה בקשה, ‏כלומר אותה
+> ‏משפחת-מדידה. ‏דגל שלישי הוא המצאה שאינה בפקודת-המשימה. ‏ראה §9 ‏ש"פ 2.
+>
+> ⚠️ ‏אל תיגע ב-`apiLogger.info({ callerId, callerDid, resultKeys }, 'Zadarma: הודעת SMS חדשה')` —
+> ‏זה לוג תפעולי רגיל, ‏לא פרוב, ‏ואינו רושם תוכן הודעה.
+
+**`.env.example`** — ‏בסוף הקובץ:
+
+```
+# דגלי-מדידה של ה-webhook. כבויים כשהמשתנה חסר או אינו בדיוק "1".
+# הקוד נשאר במקומו במלואו — ההפעלה היא שינוי משתנה סביבה בלבד (פקודת-המשימה §8ג).
+DEBUG_WEBHOOK_RAW=
+DEBUG_RETRY_PROBE=
+```
+
+**Verification** (‏מתוך ה-worktree, ‏עם שרת על 5273 ‏לפי מתכון §0):
+
+```bash
+GATE_PORT=5273 GATE_PORT2=5275 ./dev/gate-dedup.sh     # → GATE: PASS, 11/11
+GATE_PORT=5273 ./dev/gate-webhook.sh                    # → GATE: PASS
+GATE_PORT=5273 ./dev/gate-m2m-api.sh                    # → GATE: PASS
+```
+
+---
+
+### Commit 4 — ‏תיעוד (approach: **none**)
+
+**‏קבצים שמשתנים**: `docs/walkthrough.md`
+
+‏פרק חדש בסוף, ‏בסגנון הפרקים הקיימים: ‏מה השתנה בכל קובץ, ‏פלט השער אחרי,
+‏טבלת המוטציות שהורצו (M1-M5 ‏מ-§5) ‏עם התוצאה בפועל, ‏וסטיות מהבריף אם היו.
+**‏בנוסף**: ‏השורות ב-`walkthrough.md:283-284` ‏שמתארות את `DEDUP_WINDOW_MS`
+‏ו-`dedupCutoff` ‏כקיימים — ‏הוסף לידן שהן **‏מתוארכות לסלייс הקודם ‏ובוטלו כאן**
+(‏אל תמחק היסטוריה; ‏משוך את הטענה בגוף המסמך).
+
+---
+
+## §5 — DoD verifiable
+
+| # | ‏בדיקה | ‏איך | ‏הצפוי |
+|---|---|---|---|
+| 1 | typecheck | `npm run check` | `0 errors and 0 warnings` |
+| 2 | ‏יוניט | `npm run test:unit` | ‏אפס כישלונות, **‏ו-`# pass` > 68** (‏הבסיס) |
+| 3 | ‏יוניט ‏ב-UTC | `TZ=UTC npm run test:unit` | ‏זהה ל-2 — ‏אותו מספר, ‏אפס כישלונות |
+| 4 | build | `fnm use 22 && npm run build` | exit 0 |
+| 5 | **‏שער הסלייס** | `GATE_PORT=5273 GATE_PORT2=5275 ./dev/gate-dedup.sh` | `GATE: PASS`, ‏exit 0, **11 ‏שורות ‏וכולן ✓** |
+| 6 | ‏אי-רגרסיה A | `GATE_PORT=5273 ./dev/gate-webhook.sh` | `GATE: PASS` (‏שורה 3: `rows(T) → 2`) |
+| 7 | ‏אי-רגרסיה B | `GATE_PORT=5273 ./dev/gate-m2m-api.sh` | `GATE: PASS` |
+| 8 | ‏ההיוריסטיקה נמחקה | `grep -rn 'DEDUP_WINDOW_MS\|dedupCutoff\|dedupTuple\|DEDUP_COLUMNS' src/` | **‏פלט ריק** |
+| 9 | 🔴 **‏קוד המדידה לא נמחק** | `grep -c 'WEBHOOK_RAW' 'src/routes/api/webhook/[provider]/+server.ts'` · `grep -c 'RETRYPROBE' …` · `grep -c 'ZADARMA_PROBE_SIG\|ZADARMA_PROBE_PAYLOAD' src/lib/server/providers/zadarma.ts` | ‏כל אחד **≥ 1** |
+| 10 | ‏הדגלים באמת שולטים | ‏השער סעיף 5 (‏אוטומטי), ‏ובנוסף ‏ידנית: ‏שרת על 5277 ‏עם `DEBUG_WEBHOOK_RAW=1` ‏ואז `grep -c WEBHOOK_RAW` ‏בלוג שלו | ‏גדול מאפס. ‏בלי הדגל — ‏אפס |
+| 11 | ‏אין `switch` ‏על שם ספק ‏במסד | `grep -rn "'zadarma'\|\"zadarma\"" src/lib/server/db/` | ‏פלט ריק — ‏המדיניות היא **‏מסלול**, ‏לא שם |
+| 12 | ‏אין מיגרציה חדשה ‏ואין שינוי סכימה | `git diff --stat integration/run-dedup-by-provider -- migrations/` | ‏פלט ריק |
+| 13 | ‏אין יתומים אחרי הכול | `ss -ltnH "sport = :5273"` · `ss -ltnH "sport = :5275"` | ‏אחרי הכיבוי — ‏שניהם ריקים |
+
+### ‏מוטציות — **‏חובה על אליעזר: ‏הרץ, ‏הדבק פלט, ‏ואז החזר**
+
+> ‏מוטציה שלא הפילה את מה שנטען = ‏שורת-שער בלי כוח-אבחנה. ‏דווח על כך ב-§7.
+> ‏אחרי כל מוטציה: `git diff` ‏חייב לחזור ריק לפני שממשיכים.
+
+| # | ‏המוטציה | ‏מה חייב ליפול | ‏מה חייב **‏להישאר ירוק** |
+|---|---|---|---|
+| **M1** | ‏החזר דדופ לזדרמה: ‏ב-`d1.ts:insertMessage` ‏החלף את ה-`VALUES` ‏בחזרה ל-`SELECT … WHERE NOT EXISTS (provider,source,destination,message)` | **‏רק** ‏סעיף 1 ‏("‏שלוש מסירות → ‏שלוש שורות"‏) | ‏10 ‏השורות האחרות |
+| **M2** | ‏הסר את `isDebugOn(env.DEBUG_RETRY_PROBE) &&` ‏(‏הפרוב תמיד פעיל) | **‏רק** ‏"‏טקסט RETRYPROBE נשמר כרגיל"‏ ‏בסעיף 2 | ‏גם שורת RETRYPROBE של **‏סעיף 5** ‏(‏שם הדגל דלוק ממילא) |
+| **M3** | ‏שבור את דדופ ימות: ‏ב-`insertMessages` ‏עטוף כל הודעה ב-`insertWithBump` (‏החלת מדיניות ה-webhook על המשיכה) | **‏רק** ‏"‏סנכרון שני לא מוסיף שורות"‏ | ‏"‏סנכרון ראשון הכניס שורות"‏ ‏נשארת ירוקה |
+| **M4** | 🔴 **‏מחק** ‏את גוש ה-`WEBHOOK_RAW` ‏ואת גוש ה-`RETRYPROBE` ‏מה-route (‏מחיקה, ‏לא כיבוי) | **‏שלוש השורות של סעיף 5** | ‏סעיפים 1-4 ‏נשארים ירוקים ⇒ ‏זו ההוכחה שסעיף 3 ‏לבדו **‏מתגמל מחיקה**, ‏וש-5 ‏סוגר את זה |
+| **M5** | ‏הסר את ה-`try/catch` ‏מסביב לגוף ה-POST | **‏רק** ‏"‏כתיבת D1 ‏שנכשלת → 200"‏ | ‏שאר סעיף 2 |
+
+---
+
+## §6 — Risks + mitigations
+
+| # | ‏סיכון | ‏מקור | ‏מיטיגציה |
+|---|---|---|---|
+| 1 | `node --test` ‏נשבר כי מודול שנטען בטסט מייבא `$lib/*` ‏ערכי ‏או `pino` | ‏מוסכמת הריפו (`mock.ts:3` — "‏← ‏סיומת חובה"‏) | `dedup.ts` ‏מייבא **‏רק** `import type`; `mock.ts` **‏לא** ‏מייבא logger. ‏הלוגים יושבים ב-`d1.ts` ‏בלבד |
+| 2 | ‏פרסינג תלוי-TZ ‏של הפורמט הערום של ימות ‏(‏סטייה של 3 ‏שעות בין המכונה לייצור) | ‏הסלייс הקודם, ‏עובדה 8 ‏שם | `bumpReceiveDate` ‏מקדם **‏רק** ISO-Z ‏ומחזיר כל דבר אחר כמות שהוא + ‏טסט 3 + DoD 3 (`TZ=UTC`) |
+| 3 | ‏קידום-חותמת דולף למסלול המשיכה ⇒ ‏כל משיכה מוסיפה 53 ‏שורות | ‏הצעה טבעית של "‏עקביות"‏ | `insertMessages` **‏לא נגע**, ‏עם הערה מפורשת + ‏מוטציה M3 |
+| 4 | ‏אליעזר "‏מנקה"‏ ‏את קוד המדידה ‏במקום לעטוף | ‏אינסטינקט refactor | §3.1, DoD 9, ‏סעיף 5 ‏של השער, ‏ומוטציה M4 — ‏ארבע שכבות |
+| 5 | ‏ה-catch ‏החדש בולע גם את ה-500 ‏המכוון של RETRYPROBE | ‏סדר הקוד | ‏הפרוב יושב **‏לפני** ‏ה-`try` — §4 Commit 3, ‏ומוטציה M2 מאמתת |
+| 6 | ‏ה-catch ‏החדש מסתיר תקלה אמיתית ⇒ ‏מוניטורינג עיוור | ‏החלטת "‏אף פעם 500"‏ | ‏הלוג `WEBHOOK_SAVE_FAILED` ‏ברמת `error` ‏עם **‏הגוף המלא**, ‏ובלי תלות בדגל |
+| 7 | ‏השער משאיר שרת-דיבאג יתום על 5275 | ‏שרת שהשער מרים בעצמו | ‏השער הורג רק PIDs ‏מ-`ss` ‏של אותו פורט ‏ומדפיס ⚠ ‏אם נשאר; DoD 13. ‏אם קרה — `xargs -r kill < /tmp/gate-dbg.pids` |
+| 8 | ‏לוג ישן ב-`/tmp/gate-dev.log` ‏מרעיל את סעיף 3 | ‏מלכודת 3 | ‏השער סופר רק ‏מחלון-השורות של הריצה + ‏מתכון ההרמה עושה `: > /tmp/gate-dev.log` |
+| 9 | ‏השער מודד שרת זר ‏(`$PORT`=4213) | ‏מלכודת 1 | `GATE_PORT` ‏בלבד; ‏השער נופל ב-`GATE: ERROR` ‏אם אין שרת על הפורט |
+| 10 | `wrangler d1 migrations apply` ‏אחרי `DROP TABLE` ‏מדפיס הצלחה ‏ולא מקים כלום | ‏מלכודת 2, ‏עובדה 5 | ‏השער משחזר ב-`execute --file`. ‏אם ‏הריצה נקטעה בין ה-DROP ‏לשחזור — ‏הרץ ידנית ‏את אותה פקודה |
+| 11 | ‏שורת-שער שאי אפשר להפיל ‏(‏פרדיקט חמישייה מיותר) | ‏עובדות 1-3 | ‏אסור מפורשות ב-§4 Commit 2 + ‏הערה בקוד |
+| 12 | `.env` ‏הוא symlink ‏— ‏עריכה בטעות משנה אישורים אמיתיים | §0 | ‏רק `.env.example` ‏נערך. `.env` **‏לקריאה בלבד** |
+
+---
+
+## §7 — Escalation triggers
+
+‏עצור ושאל את מרדכי אם:
+
+- ‏מוטציה מ-§5 ‏**‏לא הפילה** ‏את מה שנטען, ‏או הפילה יותר משורה אחת ‏שלא כמתואר.
+- ‏השער דורש שינוי כדי לעבור — ‏**‏אל תשנה שער**, ‏דווח.
+- ‏מתברר שדרוש שינוי סכימה ‏(‏מיגרציה) ‏כדי לעמוד ב-DoD — ‏זה **‏תנאי-עצירה** ‏של
+  ‏פקודת-המשימה §6.1.
+- ‏מתברר שצריך לגעת בייצור כדי לאמת — ‏תנאי-עצירה §6.2.
+- ‏אתה רוצה לסטות מ-testing strategy ‏של קומיט ‏(tdd ‏במקום integration ‏או להפך).
+- ‏אתה שוקל למחוק שורת קוד מדידה ‏מכל סיבה שהיא.
+- `gate-m2m-api.sh` ‏או `gate-webhook.sh` ‏נשברו בשורה שאינה שורה 3 ‏של השני.
+
+---
+
+## §8 — Complexity score + verifier tier
+
+| ‏פרמטר | ‏ניקוד |
+|---|---|
+| Refactor ‏של קוד קיים | +1 |
+| ‏האזור החזיר bug ‏בייצור ‏בסלייс האחרון (‏שש הודעות שנבלעו) | +2 |
+| Test coverage <70% ‏באזור (`d1.ts` ‏בלי טסטי-יחידה) | +1 |
+| TDD ‏מלא בשני הקומיטים הראשונים | -1 |
+| Pure logic ‏ברוב הלוגיקה החדשה | ‏(‏נספג ב--1 ‏שלמעלה) |
+| Deploy ‏לפרודקשן מיד | 0 — ‏מפורשות מחוץ ל-scope |
+| ‏ספרייה חיצונית / streaming / protocol / state machine | 0 |
+
+**Score: 4 / 10** → **`calev`** (light). ‏אין verifier-phase באמצע: ‏השער מכסה
+‏את כל שלושת מסלולי-הריצה, ‏והמוטציות M1-M5 ‏הן כיסוי-האבחנה.
+
+---
+
+## §9 — ‏שאלות פתוחות
+
+| # | ‏שאלה | ‏ברירת מחדל (‏מוכרעת) | ‏חוסם? |
+|---|---|---|---|
+| 1 | ‏פקודת-המשימה §8ב ‏מגדירה את מפתח ימות כ-**‏חמישייה**; ‏האילוץ בסכימה הוא **‏שלישייה** ‏שמכילה אותה (‏עובדות 1-3). ‏להתאים את הסכימה? | ❌ **‏לא.** ‏שינוי `UNIQUE` ‏ברמת-טבלה ב-SQLite ‏מחייב בניית-טבלה-מחדש — ‏שינוי **‏לא אדיטיבי**, ‏שהוא גם מחוץ ל-scope (§2 ‏של פקודת-המשימה: "‏שינוי סכימת D1 ‏מעבר לאילוץ"‏) ‏וגם תנאי-עצירה (§6.1). ‏המחיר: ‏שתי הודעות **‏שונות** ‏מאותו שולח ‏באותה שנייה ‏עדיין ייבלעו במסלול ימות. ‏נמדד: **‏אפס מקרים** ‏ב-53 ‏שורות אמיתיות (‏עובדה 3), ‏וימות מאחדת SMS ‏מרובה-מקטעים ‏לשורה אחת (`max(length)=103`). ‏מתועד ב-`docs/decisions/`, ‏ומוצג למשתמשת בדיווח | ❌ |
+| 2 | ‏תחת איזה דגל יושבים `ZADARMA_PROBE_SIG`/`ZADARMA_PROBE_PAYLOAD`? | **`DEBUG_WEBHOOK_RAW`.** ‏פקודת-המשימה §8ג ‏מונה שני דגלים בדיוק; ‏דגל שלישי הוא המצאה. ‏שניהם רושמים ‏גוף/‏חתימה של אותה בקשה | ❌ |
+| 3 | ‏האם המדיניות צריכה להיות `switch (provider)` ‏במקום ‏לפי מסלול? | **‏לפי מסלול.** ‏עובדה 11: ‏מיפוי 1:1 ‏היום. `switch` ‏על שם ספק ‏עם ענף אחד לכל ספק ‏הוא ענף שאי אפשר להפיל. DoD 11 ‏אוכף | ❌ |
+| 4 | ‏כמה ניסיונות ב-`insertWithBump`? | **3** (`MAX_INSERT_ATTEMPTS`). ‏חסום, ‏דטרמיניסטי, ‏ומכוסה בטסט 8. ‏מעבר לכך — ‏לוג `error` ‏עם ההודעה, ‏שהוא הראיה שנשארת | ❌ |
+| 5 | ‏להחזיר 200 ‏או 5xx ‏על תקלה פנימית? | **200.** ‏פקודת-המשימה §8ב: "‏אף פעם 500"‏. ‏לזדרמה אין retry ‏ולכן 5xx ‏אינו קונה כלום, ‏והלוג ברמת `error` ‏משמר את הראיה | ❌ |
+
+---
+
+## ‏סטיות מהתכנון (‏מתעדכן ע"י executor ‏תוך כדי)
+
+> ‏ה-executor מתעד פה כל סטייה מה-brief ‏ולמה.
+
+- ...
