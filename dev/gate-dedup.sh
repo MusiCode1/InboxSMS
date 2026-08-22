@@ -97,6 +97,6 @@ fi
 echo "--- 6. חיווט insertWithBump מול D1 אמיתי (miniflare) ---"
 # דרך HTTP אי אפשר לכפות שתי מסירות באותה מילישנייה — receive_date נגזר מהשעון.
 # הסקריפט קורא ל-D1MessageStore ישירות עם חותמת קבועה (אביגיל r1, ממצא 4).
-chk "ארבע מסירות באותה חותמת → שלוש שורות" "$(bumpprobe)" "rows=3 dates=000,001,002"
+chk "ארבע מסירות באותה חותמת → שלוש שורות" "$(bumpprobe)" "rows=3 dates=000,001,002 dropped=yes"
 
 [ $FAIL -eq 0 ] && { echo "GATE: PASS"; exit 0; } || { echo "GATE: FAIL"; exit 1; }
