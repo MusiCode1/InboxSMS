@@ -15,7 +15,7 @@ function msg(overrides: Partial<Message> = {}): Message {
 	};
 }
 
-test('1: אותה הודעה פעמיים, receive_date שונה בשנייה -> 1 שורה', async () => {
+test('1: אותה הודעה פעמיים, receive_date שונה בשנייה -> 2 שורות', async () => {
 	const db = new MockDB();
 	await db.insertMessage(msg({ receive_date: new Date(BASE_TIME).toISOString() }), 'zadarma');
 	await db.insertMessage(
@@ -23,7 +23,7 @@ test('1: אותה הודעה פעמיים, receive_date שונה בשנייה ->
 		'zadarma'
 	);
 	const all = await db.getAllMessages();
-	assert.equal(all.length, 1);
+	assert.equal(all.length, 2);
 });
 
 test('2: אותו שולח, טקסט שונה -> 2 שורות', async () => {
@@ -76,9 +76,7 @@ test('5: אותו טקסט, ספק שונה -> 2 שורות', async () => {
 	assert.equal(all.length, 2);
 });
 
-test('6: אותה הודעה מחוץ לחלון (שעה אחרי) -> 2 שורות', async () => {
-	// dedupCutoff() נמדד מול "עכשיו" האמיתי (זמן-הרצה), לא מול receive_date של ההודעה
-	// הנכנסת — לכן ההודעה ה"ישנה" חייבת להיות מחוץ לחלון ביחס לרגע ה-insert השני.
+test('6: אותה הודעה שעה אחרי -> 2 שורות', async () => {
 	const db = new MockDB();
 	await db.insertMessage(
 		msg({ receive_date: new Date(BASE_TIME - 60 * 60 * 1000).toISOString() }),
@@ -107,4 +105,35 @@ test('8: insertMessages עם אותו source+receive_date+provider פעמיים 
 	await db.insertMessages([a, b], 'yemot');
 	const all = await db.getAllMessages();
 	assert.equal(all.length, 1);
+});
+
+test('9: insertMessage פעמיים עם אותה receive_date ואותו שולח, טקסט שונה -> 2 שורות, השנייה +1ms', async () => {
+	const db = new MockDB();
+	const rd = new Date(BASE_TIME).toISOString();
+	await db.insertMessage(msg({ receive_date: rd, message: 'text A' }), 'zadarma');
+	await db.insertMessage(msg({ receive_date: rd, message: 'text B' }), 'zadarma');
+	const all = await db.getAllMessages();
+	assert.equal(all.length, 2);
+	const second = all.find((m) => m.message === 'text B');
+	assert.equal(second?.receive_date, new Date(BASE_TIME + 1).toISOString());
+});
+
+test('10: insertMessage ארבע פעמים עם אותו תוכן וחותמות שונות -> 4 שורות', async () => {
+	const db = new MockDB();
+	for (let i = 0; i < 4; i++) {
+		await db.insertMessage(msg({ receive_date: new Date(BASE_TIME + i * 1000).toISOString() }), 'zadarma');
+	}
+	const all = await db.getAllMessages();
+	assert.equal(all.length, 4);
+});
+
+test('11: insertMessages (ימות) עם אותה רשימה בדיוק פעמיים -> סה"כ שורות = אורך הרשימה, השנייה מחזירה 0', async () => {
+	const db = new MockDB();
+	const a = msg({ receive_date: new Date(BASE_TIME).toISOString() });
+	const b = msg({ receive_date: new Date(BASE_TIME + 500).toISOString() });
+	await db.insertMessages([a, b], 'yemot');
+	const second = await db.insertMessages([a, b], 'yemot');
+	const all = await db.getAllMessages();
+	assert.equal(all.length, 2);
+	assert.equal(second, 0);
 });

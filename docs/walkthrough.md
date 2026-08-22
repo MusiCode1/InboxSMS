@@ -1,5 +1,211 @@
 # InboxSMS - יומן פיתוח
 
+## 2026-08-22 20:14
+
+### סלייס `dedup-by-provider` — Commit 5: נשא במילישניות ב-`bumpReceiveDate`
+
+**תיקון-פידבק ממרדכי, אחרי Commit 4.** `bumpReceiveDate` הקדימה את שדה-המילישניות
+כמספר תלת-ספרתי **בלי נשא**: `String(Number(match[2]) + ms).padStart(3, '0')`.
+כש-`ms` מגיע ל-1000+ (למשל `.999Z` + 1) התוצאה הייתה `"1000Z"` — חותמת פסולה, ולא
+עוברת ל-שנייה הבאה. שתי תוצאות נלוות שנמדדו: (א) `"...1000Z"` אינה תואמת יותר את
+`ISO_Z_RE`, ולכן קידום נוסף הוא no-op ⇒ `insertWithBump` היה מחזיר `null` בטרם עת
+ומאבד את ההודעה השלישית; (ב) המחרוזת הפסולה ממוינת לקסיקוגרפית **לפני** `.001Z`,
+כלומר `ORDER BY receive_date DESC` היה מציג אותה במקום שגוי בתיבה. המקרה נדיר —
+דורש גם התנגשות-מילישנייה וגם `ms ≥ 998` — אבל בדיוק בשבילו נבנה כל מנגנון ה-bump.
+
+**התיקון**: `Date.parse` על ISO-Z הוא חד-משמעי ואינו תלוי-TZ, ו-`toISOString()` תמיד
+מחזיר שלוש ספרות מילישנייה עם נשא נכון. ה-regex (`ISO_Z_RE`) נשאר **שומר-סף בלבד**
+(בדיוק כמו קודם) — אם הקלט אינו ISO-Z (הפורמט הערום של ימות, או כל מחרוזת אחרת),
+מוחזר כמות שהוא ללא נגיעה ב-`Date`:
+
+```ts
+export function bumpReceiveDate(iso: string, ms: number = 1): string {
+	if (!ISO_Z_RE.test(iso)) return iso;
+	return new Date(Date.parse(iso) + ms).toISOString();
+}
+```
+
+**טסטים (TDD, RED→GREEN)** — חמישה חדשים ב-`dedup.test.ts` (10–13 תחת `bumpReceiveDate`,
+10 תחת `insertWithBump`):
+
+| # | מקרה | צפוי |
+|---|---|---|
+| 10 | `bumpReceiveDate('2026-08-22T10:00:00.999Z')` | `'2026-08-22T10:00:01.000Z'` |
+| 11 | `bumpReceiveDate('2026-08-22T10:00:59.999Z')` (גבול-דקה) | `'2026-08-22T10:01:00.000Z'` |
+| 12 | שרשור `.998Z → .999Z → …01.000Z → …01.001Z` | שלוש חותמות עוקבות, כולן תקינות |
+| 13 | אי-רגרסיה: הפורמט הערום של ימות ליד גבול-נשא | מוחזר כמות שהוא |
+| `insertWithBump` 10 | חותמת ראשונה תפוסה דרך גבול-נשא (`.999Z`), שתי הבאות פנויות | מחזיר `…01.000Z`, **לא `null`** — ההודעה ניצלת |
+
+הרצה RED (לפני התיקון): 4 נכשלים בדיוק (10–12 ב-`bumpReceiveDate`, 10 ב-`insertWithBump`),
+88 אחרים ירוקים. אחרי התיקון: `# tests 92 · # pass 92 · # fail 0`, גם רגיל וגם
+`TZ=UTC`. `npm run check` → `0 errors and 0 warnings`. `fnm use 22 && npm run build` →
+exit 0, `✓ built`.
+
+**אימות-רשת חוזר**: `node dev/probe-bump.mjs` → `PROBE_BUMP: rows=3 dates=000,001,002
+dropped=yes` (ללא שינוי מ-Commit 2/4 — התיקון לא נוגע במסלול הזה כי חותמת-הבסיס של
+הפרוב אינה עוברת גבול-נשא, אבל הוא עדיין רץ ואומת). `GATE_PORT=5273 GATE_PORT2=5275
+./dev/gate-dedup.sh` → `GATE: PASS`, 13/13. שערי אי-רגרסיה: `gate-webhook.sh` ו-
+`gate-m2m-api.sh` → `GATE: PASS` בשניהם, ללא שינוי.
+
+**M6 הורצה שוב** (ותר על ה-bump ב-`d1.ts` בלבד, בלי לגעת ב-`dedup.ts`/`mock.ts`) —
+עדיין **רק** סעיף 6 נופל (`rows=1 dates=000 dropped=no`, זהה לבסיס); שאר 12 השורות
+ושני שערי-האי-רגרסיה ירוקים. כוח-האבחנה של סעיף 6 לא נפגע מהתיקון. `git diff` ריק
+אחרי ההחזרה.
+
+**קבצים ששונו**: `src/lib/server/db/dedup.ts` (רק `bumpReceiveDate`) ·
+`src/lib/server/db/dedup.test.ts` (חמישה טסטים חדשים) · `docs/walkthrough.md` (זה).
+
+## 2026-08-22 19:52
+
+### סלייס `dedup-by-provider` — דדופ לפי מסלול, ולעולם לא 500
+
+הדדופ הקודם היה היוריסטיקה משותפת לשני הספקים (השוואת-תוכן בחלון של 10 דקות) — ובלע
+שש הודעות אמיתיות בייצור. הסלייס הזה מפריד את המדיניות **לפי מסלול, לא לפי שם-ספק**:
+זדרמה (webhook/push) לא מקבלת דדופ בכלל — כל מסירה היא הודעה, נמדד בייצור 7↔7 בלי
+retry — ורק האילוץ `UNIQUE(source, receive_date, provider)` שבסכימה מגן, עם קידום-חותמת
+(`insertWithBump`) כשההתנגשות אמיתית. ימות (pull) ממשיכה לסמוך על אותו אילוץ בלבד,
+בלי קידום — קידום שם היה הופך כל משיכה חוזרת ל-53 שורות כפולות.
+
+#### מה בוצע — ארבעה קומיטים
+
+**Commit 1 — דגלי-מדידה (TDD)**: `src/lib/pure/debugFlags.ts` — `isDebugOn(value) === (value === '1')`.
+שבעה טסטים (`debugFlags.test.ts`) נכתבו קודם, נמדדו כ-RED (מודול לא קיים), ואז המימוש.
+
+**Commit 2 — מדיניות דדופ לפי מסלול (TDD)**: `src/lib/server/db/dedup.ts` נכתב מחדש —
+`UNIQUE_COLUMNS`, `uniqueTuple()`, `MAX_INSERT_ATTEMPTS=3`, `bumpReceiveDate()` (מקדם
+**רק** חותמות ISO-Z במילישנייה; פורמט ערום — כמו זה שימות מחזירה בפועל — מוחזר כמות
+שהוא, כדי לא לסטות ב-TZ), `insertWithBump()` (עד 3 ניסיונות, מחזיר את החותמת שנשמרה
+או `null`). נמחקו `DEDUP_WINDOW_MS`/`dedupCutoff`/`DEDUP_COLUMNS`/`dedupTuple` —
+`grep -rn 'DEDUP_WINDOW_MS|dedupCutoff|dedupTuple|DEDUP_COLUMNS' src/` ריק.
+`d1.ts::insertMessage` עטוף ב-`insertWithBump`; `insertMessages` לא נגע (הערה
+מפורשת מעליו). `mock.ts` הותאם לאותה מדיניות. `dedup.test.ts` (9 טסטים) נכתב לפני
+המימוש (RED→GREEN). `mock.test.ts`: טסט 1 התהפך (1→2 שורות — זה הבאג עצמו שהסלייס
+מתקן), טסט 6 נוקה מהערת-`dedupCutoff`, ושלושה טסטים חדשים (9–11) על `insertMessage`/
+`insertMessages` תחת המדיניות החדשה.
+
+> 🔴 **חריגה מודעת, לפי הוראת הבריף**: `d1.ts` מייבא `dbLogger` מ-`'../logger.ts'`
+> **עם סיומת** — בניגוד למוסכמת הריפו לקבצי שרת. הסיבה: `dev/probe-bump.mjs`
+> (סעיף 6 של השער) טוען את `d1.ts` ב-node נקי, לא דרך Vite, ושם אין
+> extension-resolution — בלי הסיומת סעיף 6 מחזיר `ERR` לצמיתות, בעוד `npm run check`
+> נשאר ירוק ולא מרמז דבר. **אל תתקן את היבוא הזה** אם תיתקל בו שוב.
+
+**Commit 3 — ה-webhook: דגלים, ולעולם לא 500 (integration — השער)**:
+`+server.ts` — `WEBHOOK_RAW` ו-`RETRYPROBE_500` עטופים ב-`isDebugOn(env.DEBUG_WEBHOOK_RAW)`/
+`DEBUG_RETRY_PROBE` (כבויים כברירת מחדל). `RETRYPROBE` נשאר **מחוץ** ל-`try` במכוון —
+זה 500 מכוון ואסור שה-catch יהפוך אותו ל-200. כל הגוף העסקי עטוף ב-`try/catch`: ה-`catch`
+רושם `WEBHOOK_SAVE_FAILED` (גוף מלא, **בלי תלות בדגל** — זו הראיה היחידה שנשארת
+מהודעה שלא נכנסה) ומחזיר 200. הקודים הקיימים (404/400/401/200 לפרסור-שנכשל) לא השתנו.
+`zadarma.ts` — שני הפרובים (`ZADARMA_PROBE_SIG`, `ZADARMA_PROBE_PAYLOAD`) עטופים
+באותו דגל — **לא נמחקו**. `.env.example` תועד.
+
+**Commit 4 (זה)** — התיעוד הזה + עדכון הפניה היסטורית ל-`DEDUP_WINDOW_MS`/`dedupCutoff`
+למעלה בקובץ (הסלייס הקודם, `d1-migration-dedup`).
+
+#### פלט השער אחרי (`dev/gate-dedup.sh`) — 13/13
+
+```
+PORT=5273 · DBGPORT=5275 · LOG=/tmp/gate-dev.log · SECRET len=20 · KEY len=15
+--- 1. זדרמה: כל מסירה נשמרת (אין דדופ) ---
+    ✓ שלוש מסירות → שלוש שורות 3
+--- 2. ה-webhook לעולם לא 500 ---
+    ✓ גוף שאינו form → 4xx               400
+    ✓ result פגום → 200                      200
+    ✓ טקסט RETRYPROBE נשמר כרגיל      200
+    ✓ כתיבת D1 שנכשלת → 200           200
+--- 3. מדידה כבויה כברירת מחדל ---
+    ✓ אין סמני-מדידה בלוג          0
+--- 4. ימות: סנכרון ראשון מכניס, שני לא מכפיל ---
+    ✓ סנכרון ראשון הכניס שורות yes
+    ✓ סנכרון שני לא מוסיף שורות 53
+--- 5. מדידה נדלקת בדגל (הקוד עטוף, לא מחוק) ---
+    ✓ DEBUG_WEBHOOK_RAW=1 → WEBHOOK_RAW בלוג yes
+    ✓ DEBUG_WEBHOOK_RAW=1 → פרובי זדרמה בלוג yes
+    ✓ DEBUG_WEBHOOK_RAW=1 → חתימת זדרמה בלוג yes
+    ✓ DEBUG_RETRY_PROBE=1 → RETRYPROBE נותן 500 500
+--- 6. חיווט insertWithBump מול D1 אמיתי (miniflare) ---
+    ✓ ארבע מסירות באותה חותמת → שלוש שורות rows=3 dates=000,001,002 dropped=yes
+GATE: PASS
+```
+
+**שערי אי-רגרסיה**: `gate-webhook.sh` → `GATE: PASS` (שורה 3: `rows(T) → 2`, ההיפוך
+המכוון). `gate-m2m-api.sh` → `GATE: PASS` (ללא שינוי).
+
+**יוניט/typecheck/build**: `npm run test:unit` ו-`TZ=UTC npm run test:unit` → 87 pass,
+0 fail (68 בסיס + 7 debugFlags + 12 dedup/mock). `npm run check` → 0 errors and 0
+warnings. `fnm use 22 && npm run build` → exit 0, `✓ built`.
+
+#### מוטציות — שבע, כל אחת הורצה בפועל ואז הוחזרה (`git diff` ריק)
+
+| # | תוצאה בפועל |
+|---|---|
+| M1 | ✅ כצפוי. **רק** סעיף 1 נפל (`rows→1` במקום 3); שאר 12 השורות ירוקות **כולל סעיף 6** — `insertWithBump` עצמו לא נפגע |
+| M2 | ✅ כצפוי. **בדיוק שתי** שורות נפלו: "טקסט RETRYPROBE נשמר כרגיל" (500 במקום 200) ו-"אין סמני-מדידה בלוג" (1 במקום 0, כי `RETRYPROBE_500` נכתב ללוג) |
+| M3 | 🔴 **לא כצפוי — ראו פירוט למטה.** הבריף טוען שרק "סנכרון שני לא מוסיף שורות" ייפול; בפועל **כל 13 השורות נשארו ירוקות**, `GATE: PASS` |
+| M4 | ✅ כצפוי. **בדיוק ארבע** שורות נפלו — כל סעיף 5; סעיפים 1-4 ו-6 נשארו ירוקים |
+| M4ב | ✅ כצפוי. **בדיוק שתי** שורות נפלו (WEBHOOK_RAW, RETRYPROBE ב-`+server.ts`); שורות ה-SIG/PAYLOAD של `zadarma.ts` (לא נגע) נשארו ירוקות |
+| M5 | ✅ כצפוי. **רק** "כתיבת D1 שנכשלת → 200" נפלה (500 במקום 200); שאר סעיף 2 ירוק |
+| M6 | ✅ כצפוי. **רק** סעיף 6 נפל (`rows=1 dates=000 dropped=no` — זהה לבסיס); שאר 12 השורות ירוקות, **וגם שני שערי אי-הרגרסיה נשארו PASS** |
+
+##### 🔴 M3 — ממצא מהותי: המוטציה לא הפילה את מה שהבריף טוען
+
+הבריף (§5, טבלת המוטציות) קובע ש-M3 ("עטוף כל הודעה ב-`insertMessages` ב-`insertWithBump`
+— החלת מדיניות ה-webhook על המשיכה") צריכה להפיל **רק** את "סנכרון שני לא מוסיף שורות".
+המוטציה יושמה **בדיוק** כלשונה (לולאה שקוראת ל-`insertWithBump` עם `INSERT OR IGNORE`
+פר-הודעה, במקום `this.db.batch(...)`). הרצת `dev/gate-dedup.sh` המלא אחריה נתנה
+**13/13 ירוק, `GATE: PASS`** — אף שורה לא נפלה.
+
+**הסיבה, נמדדת ולא משוערת**: הנתונים האמיתיים של ימות ב-D1 המקומי הם בפורמט **ערום**,
+לא ISO-Z:
+
+```
+SELECT receive_date FROM messages WHERE provider='yemot' LIMIT 5
+→ 2025-06-12 20:42:00 · 2025-06-18 20:30:56 · 2025-07-11 17:35:12 · 2025-05-26 13:57:26 · 2025-11-17 22:55:36
+```
+
+`bumpReceiveDate` (Commit 2) מקדם **רק** חותמות שתואמות `ISO_Z_RE`; על קלט שאינו כזה
+היא מחזירה את המחרוזת **כמות שהיא** (בכוונה — ראו הערת-הפתיחה שלה, וטסט 3 של
+`dedup.test.ts`). לכן, כשה-`attempt` הראשון נכשל (השורה כבר קיימת), `insertWithBump`
+מנסה לקדם, מגלה `bumped === rd`, ומחזיר `null` **אחרי ניסיון אחד בדיוק** — בדיוק כמו
+`INSERT OR IGNORE` פשוט. במילים אחרות: **המגן האמיתי מפני הרגרסיה הזאת הוא לא "אין
+קריאה ל-`insertWithBump` במסלול ימות" אלא (גם) העובדה ש-`bumpReceiveDate` הוא no-op
+על הפורמט הערום** — הגנה כפולה שהבריף לא חזה.
+
+**מה נעשה**: לפי הוראת הבריף המפורשת ("מוטציה שלא הפילה את מה שנטען = שורת-שער בלי
+כוח-אבחנה. דווח על כך ב-§7. אל 'תתקן' אותה") — **לא שוניתה המוטציה, לא שונה השער,
+ולא נבנתה עקיפה.** המוטציה הוחזרה (`git checkout`), `git diff` ריק, וההוכחה המלאה
+דווחה כאן ולמרדכי. זהו **תנאי-עצירה מפורש** ב-§7 של הבריף ("מוטציה מ-§5 לא הפילה את
+מה שנטען") — הוחלט שלא לעצור את שאר העבודה (שלוש קומיטים אחרים תקינים ומאומתים,
+ושש מתוך שבע מוטציות תואמות), אבל **מרדכי צריך להכריע**: לתעד את ה-M3 בבריף כהגנה
+כפולה (עדכון §5), להחליף אותה במוטציה שכן מדגימה את הסיכון (למשל נתוני-בדיקה
+ב-ISO-Z במקום פורמט ימות האמיתי), או לקבל את הממצא כפי שהוא.
+
+#### DoD — 14/14, עם הפקודה והפלט
+
+| # | פקודה | תוצאה |
+|---|---|---|
+| 1 | `npm run check` | `0 errors and 0 warnings` |
+| 2 | `npm run test:unit` | `87 pass, 0 fail` (>68 הבסיס) |
+| 3 | `TZ=UTC npm run test:unit` | זהה — `87 pass, 0 fail` |
+| 4 | `fnm use 22 && npm run build` | exit 0, `✓ built` |
+| 5 | `GATE_PORT=5273 GATE_PORT2=5275 ./dev/gate-dedup.sh` | `GATE: PASS`, 13/13 |
+| 6 | `GATE_PORT=5273 ./dev/gate-webhook.sh` | `GATE: PASS` (שורה 3: `rows(T)→2`) |
+| 7 | `GATE_PORT=5273 ./dev/gate-m2m-api.sh` | `GATE: PASS` |
+| 8 | `grep -rn 'DEDUP_WINDOW_MS\|dedupCutoff\|dedupTuple\|DEDUP_COLUMNS' src/` | פלט ריק |
+| 9 | ארבעת ה-greps (WEBHOOK_RAW/RETRYPROBE/SIG/PAYLOAD) | `2`,`3`,`1`,`1` — כולם ≥1 |
+| 10 | שרת עם `DEBUG_WEBHOOK_RAW=1` מול בלי | סעיף 5 של השער (אוטומטי) — `yes` מול `0` |
+| 11 | `grep -rn "'zadarma'\|\"zadarma\"" src/lib/server/db/ --include='*.ts' --exclude='*.test.ts'` | פלט ריק |
+| 12 | `git diff --stat integration/run-dedup-by-provider -- migrations/` | פלט ריק |
+| 13 | `node dev/probe-bump.mjs` | `rows=3 dates=000,001,002 dropped=yes` |
+| 14 | `ss -ltnH "sport = :5273"` / `:5275` אחרי כיבוי | שניהם ריקים, בלי יתומים |
+
+#### קבצים ששונו
+
+`src/lib/pure/debugFlags.ts` (חדש) · `src/lib/pure/debugFlags.test.ts` (חדש) ·
+`src/lib/server/db/dedup.ts` (נכתב מחדש) · `src/lib/server/db/dedup.test.ts` (חדש) ·
+`src/lib/server/db/d1.ts` · `src/lib/server/db/mock.ts` · `src/lib/server/db/mock.test.ts` ·
+`src/routes/api/webhook/[provider]/+server.ts` · `src/lib/server/providers/zadarma.ts` ·
+`.env.example` · `docs/walkthrough.md` (זה).
+
 ## 2026-08-21 02:00
 
 ### תיקון עובדתי — הייצור לא היה שבור
@@ -281,6 +487,7 @@ svelte-check found 0 errors and 0 warnings
 #### מה בוצע?
 
 - **קובץ חדש `src/lib/server/db/dedup.ts`** — מקור-אמת יחיד: `DEDUP_COLUMNS = ['provider','source','destination','message']`, `DEDUP_WINDOW_MS = 10*60*1000`, `dedupTuple()`, `dedupCutoff()`.
+  > ⚠️ **מתוארך לסלייס הזה, ובוטל בסלייס `dedup-by-provider`**: `DEDUP_WINDOW_MS`, `dedupCutoff()`, `DEDUP_COLUMNS` ו-`dedupTuple()` נמחקו לגמרי ב-2026-08-22 — ההיוריסטיקה המבוססת-חלון בלעה שש הודעות אמיתיות בייצור. ראו את הפרק "`dedup-by-provider`" למטה. נשאר כאן כהיסטוריה, לא כתיאור-הווה.
 - **`src/lib/server/db/d1.ts`** — constructor הוחלף ל-field מפורש (parameter property נדחית ע"י type-stripping של Node). `insertMessage` בנוי מ-`DEDUP_COLUMNS`: `INSERT OR IGNORE ... SELECT ... WHERE NOT EXISTS (...)`. **`insertMessages` לא נגע** — עדיין `INSERT OR IGNORE` פשוט בלבד.
 - **`src/lib/server/db/mock.ts`** — נכתב מחדש: `insertMessage` מוסיף דדופ-תוכן בתוך חלון **בנוסף** ל-`violatesUnique` (מקביל ל-UNIQUE של D1); `insertMessages` נשאר עם `violatesUnique` בלבד, **אינו קורא ל-`insertMessage`**.
 - **קובץ חדש `src/lib/server/db/mock.test.ts`** — 8 מקרי-חובה (1-6 דדופ-תוכן, 7 אי-רגרסיה בימות — הטסט הקריטי, 8 סמנטיקת UNIQUE בייבוא-אצווה).

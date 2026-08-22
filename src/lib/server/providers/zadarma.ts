@@ -4,6 +4,7 @@ import { env } from '$env/dynamic/private';
 import { apiLogger } from '../logger';
 import { createHmac } from 'node:crypto';
 import { buildSignedRequest } from '$lib/pure/zadarma-signature';
+import { isDebugOn } from '$lib/pure/debugFlags';
 
 const DEFAULT_ALLOWED_IPS = '185.45.152.40,185.45.152.41,185.45.152.42,185.45.152.43';
 
@@ -94,7 +95,9 @@ export class ZadarmaProvider implements WebhookProvider {
                 }
                 apiLogger.debug('Zadarma: חתימה מאומתת');
                 // 🔬 מדידה זמנית — האם החתימה שונה בין שתי הודעות זהות
-                apiLogger.info({ sig: signature, raw: result }, 'ZADARMA_PROBE_SIG');
+                if (isDebugOn(env.DEBUG_WEBHOOK_RAW)) {
+                    apiLogger.info({ sig: signature, raw: result }, 'ZADARMA_PROBE_SIG');
+                }
             }
         }
 
@@ -138,11 +141,13 @@ export class ZadarmaProvider implements WebhookProvider {
             return null;              // → ה-route מחזיר 200, לא 500
         }
         // 🔬 מדידה זמנית — כל השדות שזדרמה שולחת בפועל
-        apiLogger.info({
-            fields: Object.keys(result),
-            formFields: Array.from(form.keys()),
-            raw: resultRaw
-        }, 'ZADARMA_PROBE_PAYLOAD');
+        if (isDebugOn(env.DEBUG_WEBHOOK_RAW)) {
+            apiLogger.info({
+                fields: Object.keys(result),
+                formFields: Array.from(form.keys()),
+                raw: resultRaw
+            }, 'ZADARMA_PROBE_PAYLOAD');
+        }
 
         const text = result.text || '';
         const callerId = result.caller_id || '';
