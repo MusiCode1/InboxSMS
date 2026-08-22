@@ -43,10 +43,10 @@ const ISO_Z_RE = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.)(\d{3})Z$/;
  * וסוטה ב-3 שעות בין המכונה הזאת לבין ריצת Workers.
  */
 export function bumpReceiveDate(iso: string, ms: number = 1): string {
-	const match = ISO_Z_RE.exec(iso);
-	if (!match) return iso;
-	const millis = Number(match[2]) + ms;
-	return `${match[1]}${String(millis).padStart(3, '0')}Z`;
+	if (!ISO_Z_RE.test(iso)) return iso;
+	// ה-regex משמש כשומר-סף בלבד (פורמט הקלט). הנשא עצמו נעשה ע"י Date, לא
+	// String(millis).padStart — זה האחרון לא נושא ל-שנייה הבאה כש-ms מגיע ל-1000+.
+	return new Date(Date.parse(iso) + ms).toISOString();
 }
 
 /**

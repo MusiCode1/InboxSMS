@@ -24,6 +24,33 @@ describe('bumpReceiveDate', () => {
 	test('4: מחרוזת שאינה תאריך כלל — מוחזרת כמות שהיא', () => {
 		assert.equal(bumpReceiveDate('שלום'), 'שלום');
 	});
+
+	test('10: נשא במילישניות — 999 מתגלגל לשנייה הבאה, לא ל-1000', () => {
+		assert.equal(
+			bumpReceiveDate('2026-08-22T10:00:00.999Z'),
+			'2026-08-22T10:00:01.000Z'
+		);
+	});
+
+	test('11: נשא דרך גבול הדקה', () => {
+		assert.equal(
+			bumpReceiveDate('2026-08-22T10:00:59.999Z'),
+			'2026-08-22T10:01:00.000Z'
+		);
+	});
+
+	test('12: שרשור שלוש קידומים דרך גבול-נשא — שלוש חותמות שונות ותקינות', () => {
+		const t1 = bumpReceiveDate('2026-08-22T10:00:00.998Z');
+		assert.equal(t1, '2026-08-22T10:00:00.999Z');
+		const t2 = bumpReceiveDate(t1);
+		assert.equal(t2, '2026-08-22T10:00:01.000Z');
+		const t3 = bumpReceiveDate(t2);
+		assert.equal(t3, '2026-08-22T10:00:01.001Z');
+	});
+
+	test('13: אי-רגרסיה — הפורמט הערום של ימות עדיין מוחזר כמות שהוא ליד גבול-נשא', () => {
+		assert.equal(bumpReceiveDate('2026-08-16 13:10:02'), '2026-08-16 13:10:02');
+	});
 });
 
 describe('insertWithBump', () => {
@@ -75,5 +102,16 @@ describe('insertWithBump', () => {
 		});
 		assert.equal(result, null);
 		assert.equal(calls, 1);
+	});
+
+	test('10: החותמת התחילית תפוסה דרך גבול-נשא (.999) — שתי הקריאות הבאות פנויות, מציל את ההודעה', async () => {
+		const taken = new Set(['2026-08-22T10:00:00.999Z']);
+		const result = await insertWithBump('2026-08-22T10:00:00.999Z', async (rd) => {
+			if (taken.has(rd)) return false;
+			taken.add(rd);
+			return true;
+		});
+		assert.equal(result, '2026-08-22T10:00:01.000Z');
+		assert.equal(taken.size, 2);
 	});
 });

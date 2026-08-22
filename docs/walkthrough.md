@@ -1,5 +1,60 @@
 # InboxSMS - יומן פיתוח
 
+## 2026-08-22 20:14
+
+### סלייס `dedup-by-provider` — Commit 5: נשא במילישניות ב-`bumpReceiveDate`
+
+**תיקון-פידבק ממרדכי, אחרי Commit 4.** `bumpReceiveDate` הקדימה את שדה-המילישניות
+כמספר תלת-ספרתי **בלי נשא**: `String(Number(match[2]) + ms).padStart(3, '0')`.
+כש-`ms` מגיע ל-1000+ (למשל `.999Z` + 1) התוצאה הייתה `"1000Z"` — חותמת פסולה, ולא
+עוברת ל-שנייה הבאה. שתי תוצאות נלוות שנמדדו: (א) `"...1000Z"` אינה תואמת יותר את
+`ISO_Z_RE`, ולכן קידום נוסף הוא no-op ⇒ `insertWithBump` היה מחזיר `null` בטרם עת
+ומאבד את ההודעה השלישית; (ב) המחרוזת הפסולה ממוינת לקסיקוגרפית **לפני** `.001Z`,
+כלומר `ORDER BY receive_date DESC` היה מציג אותה במקום שגוי בתיבה. המקרה נדיר —
+דורש גם התנגשות-מילישנייה וגם `ms ≥ 998` — אבל בדיוק בשבילו נבנה כל מנגנון ה-bump.
+
+**התיקון**: `Date.parse` על ISO-Z הוא חד-משמעי ואינו תלוי-TZ, ו-`toISOString()` תמיד
+מחזיר שלוש ספרות מילישנייה עם נשא נכון. ה-regex (`ISO_Z_RE`) נשאר **שומר-סף בלבד**
+(בדיוק כמו קודם) — אם הקלט אינו ISO-Z (הפורמט הערום של ימות, או כל מחרוזת אחרת),
+מוחזר כמות שהוא ללא נגיעה ב-`Date`:
+
+```ts
+export function bumpReceiveDate(iso: string, ms: number = 1): string {
+	if (!ISO_Z_RE.test(iso)) return iso;
+	return new Date(Date.parse(iso) + ms).toISOString();
+}
+```
+
+**טסטים (TDD, RED→GREEN)** — חמישה חדשים ב-`dedup.test.ts` (10–13 תחת `bumpReceiveDate`,
+10 תחת `insertWithBump`):
+
+| # | מקרה | צפוי |
+|---|---|---|
+| 10 | `bumpReceiveDate('2026-08-22T10:00:00.999Z')` | `'2026-08-22T10:00:01.000Z'` |
+| 11 | `bumpReceiveDate('2026-08-22T10:00:59.999Z')` (גבול-דקה) | `'2026-08-22T10:01:00.000Z'` |
+| 12 | שרשור `.998Z → .999Z → …01.000Z → …01.001Z` | שלוש חותמות עוקבות, כולן תקינות |
+| 13 | אי-רגרסיה: הפורמט הערום של ימות ליד גבול-נשא | מוחזר כמות שהוא |
+| `insertWithBump` 10 | חותמת ראשונה תפוסה דרך גבול-נשא (`.999Z`), שתי הבאות פנויות | מחזיר `…01.000Z`, **לא `null`** — ההודעה ניצלת |
+
+הרצה RED (לפני התיקון): 4 נכשלים בדיוק (10–12 ב-`bumpReceiveDate`, 10 ב-`insertWithBump`),
+88 אחרים ירוקים. אחרי התיקון: `# tests 92 · # pass 92 · # fail 0`, גם רגיל וגם
+`TZ=UTC`. `npm run check` → `0 errors and 0 warnings`. `fnm use 22 && npm run build` →
+exit 0, `✓ built`.
+
+**אימות-רשת חוזר**: `node dev/probe-bump.mjs` → `PROBE_BUMP: rows=3 dates=000,001,002
+dropped=yes` (ללא שינוי מ-Commit 2/4 — התיקון לא נוגע במסלול הזה כי חותמת-הבסיס של
+הפרוב אינה עוברת גבול-נשא, אבל הוא עדיין רץ ואומת). `GATE_PORT=5273 GATE_PORT2=5275
+./dev/gate-dedup.sh` → `GATE: PASS`, 13/13. שערי אי-רגרסיה: `gate-webhook.sh` ו-
+`gate-m2m-api.sh` → `GATE: PASS` בשניהם, ללא שינוי.
+
+**M6 הורצה שוב** (ותר על ה-bump ב-`d1.ts` בלבד, בלי לגעת ב-`dedup.ts`/`mock.ts`) —
+עדיין **רק** סעיף 6 נופל (`rows=1 dates=000 dropped=no`, זהה לבסיס); שאר 12 השורות
+ושני שערי-האי-רגרסיה ירוקים. כוח-האבחנה של סעיף 6 לא נפגע מהתיקון. `git diff` ריק
+אחרי ההחזרה.
+
+**קבצים ששונו**: `src/lib/server/db/dedup.ts` (רק `bumpReceiveDate`) ·
+`src/lib/server/db/dedup.test.ts` (חמישה טסטים חדשים) · `docs/walkthrough.md` (זה).
+
 ## 2026-08-22 19:52
 
 ### סלייס `dedup-by-provider` — דדופ לפי מסלול, ולעולם לא 500
