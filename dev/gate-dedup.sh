@@ -28,6 +28,8 @@ gt(){ case "$1|$2" in *ERR*) echo ERR;; *) [ "$1" -gt "$2" ] && echo yes || echo
 # "0" שני ⇒ "0\n0" ≠ "0" ונפילה כוזבת. על קובץ חסר הוא היה מדפיס "0" ⇒ מעבר ריק. שניהם נמדדו.
 cnt(){ [ -f "$1" ] || { echo ERR; return; }; tail -n +"$3" "$1" | grep -cE "$2" | head -1; }
 yn(){ case "$1" in ERR) echo ERR;; 0) echo no;; *) echo yes;; esac; }
+# מריץ את בדיקת-החיווט מול D1 אמיתי (miniflare). מחזיר ERR אם הסקריפט לא הדפיס טוקן.
+bumpprobe(){ local o; o=$(node dev/probe-bump.mjs 2>/dev/null | sed -n 's/^PROBE_BUMP: //p'); [ -n "$o" ] && echo "$o" || echo ERR; }
 PROBES='WEBHOOK_RAW|ZADARMA_PROBE_SIG|ZADARMA_PROBE_PAYLOAD|RETRYPROBE_500'
 
 [ -n "$SEC" ] || die "ZADARMA_SECRET חסר ב-.env"
@@ -84,10 +86,17 @@ else
   postd "{\"text\":\"DBG-$T\",\"caller_id\":\"972501111111\",\"caller_did\":\"972559661922\"}" >/dev/null
   chk "DEBUG_WEBHOOK_RAW=1 → WEBHOOK_RAW בלוג" "$(yn "$(cnt "$DBGLOG" 'WEBHOOK_RAW' "$DFROM")")" yes
   chk "DEBUG_WEBHOOK_RAW=1 → פרובי זדרמה בלוג" "$(yn "$(cnt "$DBGLOG" 'ZADARMA_PROBE_PAYLOAD' "$DFROM")")" yes
+  # שורה נפרדת ל-SIG: בלעדיה מחיקת ZADARMA_PROBE_SIG לבדו עוברת את כל השער (אביגיל r1, ממצא 5).
+  chk "DEBUG_WEBHOOK_RAW=1 → חתימת זדרמה בלוג" "$(yn "$(cnt "$DBGLOG" 'ZADARMA_PROBE_SIG' "$DFROM")")" yes
   chk "DEBUG_RETRY_PROBE=1 → RETRYPROBE נותן 500" \
       "$(postd "{\"text\":\"RETRYPROBE-DBG-$T\",\"caller_id\":\"972501111111\",\"caller_did\":\"972559661922\"}")" 500
   xargs -r kill < /tmp/gate-dbg.pids; sleep 3
   ss -ltnH "sport = :$DBGPORT" | grep -q . && echo "    ⚠ פורט $DBGPORT עדיין תפוס — PIDs ב-/tmp/gate-dbg.pids"
 fi
+
+echo "--- 6. חיווט insertWithBump מול D1 אמיתי (miniflare) ---"
+# דרך HTTP אי אפשר לכפות שתי מסירות באותה מילישנייה — receive_date נגזר מהשעון.
+# הסקריפט קורא ל-D1MessageStore ישירות עם חותמת קבועה (אביגיל r1, ממצא 4).
+chk "ארבע מסירות באותה חותמת → שלוש שורות" "$(bumpprobe)" "rows=3 dates=000,001,002"
 
 [ $FAIL -eq 0 ] && { echo "GATE: PASS"; exit 0; } || { echo "GATE: FAIL"; exit 1; }
