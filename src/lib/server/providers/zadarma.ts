@@ -93,6 +93,8 @@ export class ZadarmaProvider implements WebhookProvider {
                     return false;
                 }
                 apiLogger.debug('Zadarma: חתימה מאומתת');
+                // 🔬 מדידה זמנית — האם החתימה שונה בין שתי הודעות זהות
+                apiLogger.info({ sig: signature, raw: result }, 'ZADARMA_PROBE_SIG');
             }
         }
 
@@ -135,6 +137,13 @@ export class ZadarmaProvider implements WebhookProvider {
             await logError(error);
             return null;              // → ה-route מחזיר 200, לא 500
         }
+        // 🔬 מדידה זמנית — כל השדות שזדרמה שולחת בפועל
+        apiLogger.info({
+            fields: Object.keys(result),
+            formFields: Array.from(form.keys()),
+            raw: resultRaw
+        }, 'ZADARMA_PROBE_PAYLOAD');
+
         const text = result.text || '';
         const callerId = result.caller_id || '';
         const callerDid = result.caller_did || '';

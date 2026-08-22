@@ -21,6 +21,35 @@ export const GET: RequestHandler = async ({ url, params }) => {
 
 // POST - קבלת הודעות
 export const POST: RequestHandler = async ({ request, params, getClientAddress }) => {
+    // 🔬 RAW — נרשם ראשון, לפני כל בדיקה, כדי שגם בקשה שנדחית תיראה במלואה.
+    let rawBody = '';
+    try {
+        rawBody = await request.clone().text();
+    } catch (e) {
+        rawBody = `<לא ניתן לקרוא: ${e instanceof Error ? e.message : 'unknown'}>`;
+    }
+    apiLogger.info(
+        {
+            provider: params.provider,
+            method: request.method,
+            url: request.url,
+            cfRay: request.headers.get('cf-ray'),
+            clientIP: getClientAddress(),
+            headers: Object.fromEntries(request.headers.entries()),
+            bodyLength: rawBody.length,
+            body: rawBody,
+            receivedAt: new Date().toISOString()
+        },
+        'WEBHOOK_RAW'
+    );
+
+    // 🔬 RETRYPROBE — הודעה מסומנת מקבלת 500 תמיד, לפני כל אחסון.
+    // אם זדרמה עושה retry על כישלון, נראה מסירות נוספות באותו לוג.
+    if (rawBody.includes('RETRYPROBE')) {
+        apiLogger.info({ cfRay: request.headers.get('cf-ray') }, 'RETRYPROBE_500');
+        return new Response('probe: forced failure', { status: 500 });
+    }
+
     const provider = getWebhookProvider(params.provider);
     if (!provider) {
         return new Response('Not Found', { status: 404 });
