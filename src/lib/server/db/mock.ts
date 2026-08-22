@@ -1,6 +1,6 @@
 import type { Message, StoredMessage } from '$lib/types';
 import type { MessageStore } from './types';
-import { DEDUP_COLUMNS, dedupCutoff, dedupTuple } from './dedup.ts';   // ← סיומת חובה
+import { UNIQUE_COLUMNS, uniqueTuple, insertWithBump } from './dedup.ts';   // ← סיומת חובה
 
 export class MockDB implements MessageStore {
     private messages: StoredMessage[] = [];
@@ -12,27 +12,23 @@ export class MockDB implements MessageStore {
 
     /** מקבילה ל-`UNIQUE(source, receive_date, provider)` שב-D1. חל על שני המסלולים. */
     private violatesUnique(m: Message, provider: string): boolean {
-        return this.messages.some(
-            (x) => x.source === m.source && x.receive_date === m.receive_date && x.provider === provider
-        );
+        const t = uniqueTuple(m, provider);
+        return this.messages.some((x) =>
+            UNIQUE_COLUMNS.every((c) => uniqueTuple(x, x.provider)[c] === t[c]));
     }
 
     private push(m: Message, provider: string): void {
         this.messages.push({ ...m, id: this.nextId++, provider, created_at: new Date().toISOString() });
     }
 
-    /** מסירה בודדת (webhook) — דדופ מבוסס-תוכן בתוך חלון, **בנוסף** ל-UNIQUE. */
+    /** מסירה בודדת (webhook) — **אין דדופ**. רק האילוץ, ואיתו קידום-חותמת. */
     async insertMessage(message: Message, provider: string): Promise<void> {
-        if (this.violatesUnique(message, provider)) return;
-        const t = dedupTuple(message, provider);
-        const cutoff = dedupCutoff();
-        const dup = this.messages.some(
-            (m) =>
-                DEDUP_COLUMNS.every((c) => dedupTuple(m, m.provider)[c] === t[c]) &&
-                m.receive_date >= cutoff
-        );
-        if (dup) return;
-        this.push(message, provider);
+        await insertWithBump(message.receive_date, async (rd) => {
+            const candidate = { ...message, receive_date: rd };
+            if (this.violatesUnique(candidate, provider)) return false;
+            this.push(candidate, provider);
+            return true;
+        });
     }
 
     /** ייבוא-אצווה (ימות) — **רק** סמנטיקת UNIQUE. אין דדופ-תוכן. זו הדרישה. */
