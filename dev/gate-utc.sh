@@ -3,7 +3,7 @@
 set -uo pipefail
 # 🔴 בלי ברירת מחדל: 5173 הוא השרת של המשתמשת, ושער ששולח אליו סנכרון
 # הוא נזק אמיתי. חסר GATE_PORT ⇒ עצירה מיידית עם הודעה.
-PORT="${GATE_PORT:?חובה להגדיר GATE_PORT — ראה מתכון ההרמה ב-§0 של הבריף}"; BASE="http://localhost:$PORT"
+PORT="${GATE_PORT:?חובה להגדיר GATE_PORT (5173 הוא השרת של המשתמשת). ראה §0 בבריף}"; BASE="http://localhost:$PORT"
 SEC=$(grep '^ZADARMA_SECRET=' .env | cut -d= -f2- | tr -d "'\"" | tr -d '\r\n')
 KEY=$(grep '^API_KEY=' .env | cut -d= -f2- | tr -d "'\"" | tr -d '\r\n')
 FAIL=0
@@ -12,6 +12,26 @@ chk(){ if [ "$2" = "ERR" ] || [ "$3" = "ERR" ]; then printf '    ✗ %-46s ERR �
 q(){ npx wrangler d1 execute sms-inbox-db --local --command="$1" --json 2>/dev/null \
      | python3 -c 'import sys,json;r=sys.stdin.read();i=r.find("[");o=json.loads(r[i:])[0]["results"];print(o[0][list(o[0])[0]] if o else "EMPTY")' 2>/dev/null || echo ERR; }
 sig(){ node -e 'const{createHmac}=require("node:crypto");process.stdout.write(Buffer.from(createHmac("sha1",process.argv[2]).update(process.argv[1]).digest("hex")).toString("base64"))' "$1" "$SEC"; }
+
+# 🔴 תנאי-מוקדם -1: השרת שעונה על $PORT חייב להיות של **התיקייה הזאת**.
+# בלעדיו השער מודד DB אחד (דרך HTTP) ומאמת DB אחר (דרך wrangler --local),
+# וכותב ל-D1 של צ'קאאוט זר. זה קרה בפועל פעמיים בתכנון הסלייס הזה
+# (אביגיל r4 ממצא 1, r5 ממצא 1). ABORT ולא שורה אדומה — אין טעם להמשיך למדוד.
+srv(){ ME="$(pwd -P)"
+  for pid in $(ss -ltnpH "sport = :$PORT" 2>/dev/null | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u); do
+    [ "$(readlink -f "/proc/$pid/cwd" 2>/dev/null)" = "$ME" ] && { echo MINE; return; }
+  done
+  ss -ltnH "sport = :$PORT" 2>/dev/null | grep -q . && echo FOREIGN || echo NONE; }
+S=$(srv)
+if [ "$S" != MINE ]; then
+  echo "GATE: ABORT — פורט $PORT: $S (צפוי MINE)."
+  echo "  NONE    → אין שרת. הרם vite dev מתוך $(pwd -P) על פורט פנוי והגדר GATE_PORT."
+  echo "  FOREIGN → מאזין של תיקייה אחרת. בחר GATE_PORT אחר. ⛔ אל תהרוג תהליך זר."
+  exit 1
+fi
+RC=$(curl -s -o /dev/null -w '%{http_code}' -m 15 "$BASE/")
+if [ "$RC" != 200 ]; then echo "GATE: ABORT — השרת שלך על $PORT מחזיר $RC ולא 200."; exit 1; fi
+echo "‏שרת: $PORT (‏שלי) · root=200"
 
 echo "--- 0. תנאי-מוקדם: ב-D1 המקומי יש את שורות ימות שלפני ההמרה ---"
 # 🔴 בלי השורה הזאת סעיפים 2 ו-3 הם ריקים מתוכן: ב-worktree חדש `.wrangler/state`
