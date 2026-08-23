@@ -1,5 +1,39 @@
 # InboxSMS - יומן פיתוח
 
+## 2026-08-23 12:40
+
+### סלייס `ingest-worker` — Commit 1: חילוץ `src/lib/ingest/` (TDD, בלי שינוי התנהגות)
+
+חדשים: `src/lib/ingest/{types,zadarma,yemot,pull}.ts` + `zadarma.test.ts` +
+`pull.test.ts` (18 טסטים חדשים, RED→GREEN — נכתבו לפני המימוש ונכשלו על
+`ERR_MODULE_NOT_FOUND` לפני שהקבצים נוצרו). המודולים חסרי-`$env`/`$app`,
+יבוא-ריצה יחסי בלבד (`../pure/…`, `../server/logger.ts`), טיפוסים בלבד דרך
+`import type … from '$lib/types'`.
+
+- `verifyZadarma` — נשמרה קדימות ה-IP כפי שהיא בקוד (`X-Forwarded-For` גובר),
+  ונשמר במפורש שבקשה **בלי** כותרת `Signature` מתקבלת (טסט ייעודי שנועל את
+  ההתנהגות — לא הודק).
+- `pull.ts` — מנוע גנרי `pullFrom(providers[], cfg, store)` מוזרק בטסט (ספק
+  שזורק לא מפיל ספקים אחרים); `pullAll` היא חיווט הרשימה האמיתית מעליו —
+  ימות בלבד (זדרמה לא נרשמת: `fetchMessages()` שלה מחזירה `[]` גם ככה).
+- `sms-service.ts` — `ProviderError`/`PullResult` עברו ל-`ingest/types.ts`
+  ומיוצאים-מחדש (`sync.ts` מייבא `ProviderError` מכאן). `pullProviders()`
+  עצמה **לא** שונתה — עדיין `getProviders()` (משתנה בקומיט 4).
+- `providers/{zadarma,yemot}.ts` — כווצו למתאמים דקים שקוראים `$env` ומאצילים
+  ל-`$lib/ingest/*`.
+
+**מלכודת שנתפסה תוך כדי**: תיעוד בהערת-הפתיחה של הקבצים החדשים ציטט את
+הנתיב הישן `src/lib/server/providers/…` מילולית — התאמה שקרית קבועה בשורת-
+השער `אין שאריות של providers/` (סעיף 7, קומיט 0). נוסח מחדש בלי המחרוזת
+הליטרלית לפני הקומיט.
+
+**Verification**: `npm run check` → 0/0 · `npm run test:unit` → 119 pass (101
+בסיס + 18 חדשים), 0 fail · `./dev/gate-ingest.sh` (עם vite dev + stub HTTP
+על פורט ה-Worker, כדי ש-`srv()` לא יעצור) → `GATE: FAIL`, 27 שורות
+(20✗/7✓) — שורה אחת הפכה ירוקה מקומיט 0 (`src/lib/ingest קיים`), תואם
+לציפייה. `prettier --write` על שלושת הקבצים שנגעתי בהם (לא היו בפורמט
+הפרויקט); `eslint` — 0 שגיאות חדשות.
+
 ## 2026-08-23 12:00
 
 ### סלייס `ingest-worker` — קליטת SMS ב-Worker נפרד (Commit 0: הקשחת השער)
