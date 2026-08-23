@@ -1,6 +1,6 @@
 # InboxSMS - יומן פיתוח
 
-## 2026-08-23 19:45
+## 2026-08-23 16:22
 
 ### סלייס `ingest-worker` — סבב תיקונים אחרי אימות-דיף של אביגיל (`ingest-worker-avigail-diff.md`, FIX-FIRST)
 
