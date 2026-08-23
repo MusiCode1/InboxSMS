@@ -11,8 +11,11 @@
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
     "format": "prettier --write .",
     "lint": "prettier --check . && eslint .",
-    "deploy:cloudflare": "vite build && wrangler pages deploy",
-    "deploy:cloudflare-secrets": "wrangler pages secret bulk .env",
+    "deploy:ingest": "wrangler deploy -c workers/ingest/wrangler.jsonc",
+    "deploy:pages": "vite build && wrangler pages deploy",
+    "deploy:cloudflare": "npm run deploy:ingest && npm run deploy:pages",
+    "deploy:ingest-secrets": "bash dev/deploy-secrets-ingest.sh",
+    "deploy:cloudflare-secrets": "echo '🔴 חסום: מאז ingest-worker, wrangler pages secret bulk .env היה דוחף גם את סודות-הספקים ל-Pages — הבעלים הלא-נכון. ראו README.md § פריסה לייצור. אין החלפה אוטומטית — הגדירו secrets ל-Pages ידנית (wrangler pages secret put <KEY>), בלי ZADARMA_KEY/ZADARMA_SECRET/YEMOT_API_KEY/API_PASSWORD.' && exit 1",
     "db:migrate:local": "wrangler d1 migrations apply sms-inbox-db --local",
     "test:unit": "node --test \"src/**/*.test.ts\""
   },

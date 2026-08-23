@@ -1,0 +1,15 @@
+{
+	"$schema": "../../node_modules/wrangler/config-schema.json",
+	"name": "sms-inbox-ingest",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-03-13",
+	"compatibility_flags": ["nodejs_compat"],
+	"triggers": { "crons": ["*/5 * * * *"] },
+	"d1_databases": [
+		{
+			"binding": "SMS_DB",
+			"database_name": "sms-inbox-db",
+			"database_id": "70d22052-5cff-482d-8d61-c838d8099dc0"
+		}
+	]
+}

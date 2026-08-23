@@ -1,5 +1,407 @@
 # InboxSMS - יומן פיתוח
 
+## 2026-08-23 19:45
+
+### סלייס `ingest-worker` — סבב תיקונים אחרי אימות-דיף של אביגיל (`ingest-worker-avigail-diff.md`, FIX-FIRST)
+
+אביגיל בדקה את הדיף (`913b287..aa72d55`) במקום את הבריף, ומדדה שלושה מסלולים
+🔴 שבהם הקליטה מתה בייצור וכל משטח-תצפית מדווח הצלחה — הפער שבין "עובד בשני
+שרתי-dev" לבין "מגיע לייצור". אפס באגים בקוד המוצר עצמו. תוקנו שלושת החוסמים
+ותיקון 🟡 אחד, ונרשם חוב עבור שני ממצאי-🟡 נוספים (פירוט מלא ב"סטיות מהתכנון",
+סטייה 10, ב-`docs/briefs/ingest-worker.md`).
+
+- **רשימת-ה-IP (🔴)**: `hasLoopbackIP()` חדשה (`src/lib/ingest/zadarma.ts`) —
+  `apiLogger.warn` בכל אימות-webhook כש-`ZADARMA_ALLOWED_IPS` בפועל מכיל
+  `127.0.0.1`/`::1` (ערך-הפיתוח שבשימוש ב-`.env`). נמדד: 5 אזהרות בריצה
+  המקומית. שורות-שער חדשות בשני הכיוונים: IP מחוץ לרשימת-הפיתוח → 401
+  (`gate-ingest §3`), ו-IP **אמיתי** של זדרמה (`185.45.152.40`) → 200 מול
+  Worker-דיבאג עם ברירת-המחדל של הייצור (`--var ZADARMA_ALLOWED_IPS:` ריק,
+  `--name` אחר, `gate-ingest §10`).
+- **`scheduled()` שקרי (🔴)**: `pullFailed()` חדשה (`src/lib/ingest/pull.ts`,
+  TDD) — `errors.length > 0 && inserted === 0`. `workers/ingest/src/index.ts`
+  זורק אחרי שהתוצאה כבר נרשמה בלוג. נמדד בשני הכיוונים: ימות נגישה →
+  `/__scheduled` נשאר 200; ימות בלתי-נגישה, מול Worker-דיבאג נפרד
+  (`--var API_URL:http://127.0.0.1:9/`) → מאדים ל-500.
+- **אין דרך לפרוס את ה-Worker (🔴)**: `deploy:ingest` חדש (`wrangler deploy -c
+  workers/ingest/wrangler.jsonc`), `deploy:cloudflare` מריץ Worker ואז Pages,
+  `deploy:ingest-secrets` (`dev/deploy-secrets-ingest.sh`) — רשימה מפורשת בלי
+  `ZADARMA_ALLOWED_IPS`, ו-`deploy:cloudflare-secrets` הישן **חסום** (היה דוחף
+  את כל 14 המפתחות מ-`.env`, כולל סודות-הספקים, בחזרה ל-Pages). ראנבוק-פריסה
+  מלא ב-`README.md § פריסה לייצור`. ⚠️ לא נפרס דבר — רק נכתב המסלול.
+- **אין כיסוי ל-`src/lib/server/ingest/index.ts` (🟡)**: הקובץ מייבא `$env`
+  ברמת המודול ולכן לא ניתן לייבא אותו ב-`node --test` (`ERR_MODULE_NOT_FOUND`,
+  נמדד). הלוגיקה הטהורה של `ingestWebhook()` חולצה ל-`$lib/ingest/webhookProxy.ts`
+  החדש (בלי `$env`, אותו דפוס כמו `pull.ts`/`zadarma.ts`), עם 6 טסטים חדשים.
+  `ingest/index.ts` הפך לעטיפה דקה; השומר על `$lib/server` לא נפגע.
+- **סלאש-סופי (🟢)**: `matchWebhookProvider()` חדש (`src/lib/ingest/types.ts`,
+  TDD) — רג'קס עם `\/?` אופציונלי. שורת-שער חדשה.
+
+**Verification**: `npm run check` → 0/0 · `tsc -p workers/ingest --noEmit` →
+exit 0 · `npm run test:unit` → 137 pass, 0 fail (מ-119) · `npm run build` →
+exit 0 · `./dev/gate-ingest.sh` → PASS 33/33 (מ-27) · `gate-utc.sh` → PASS ·
+`gate-m2m-api.sh` → PASS · `gate-dedup.sh` → PASS. שני השרתים הורמו, נבדקו,
+ירדו נקי (killtree על עץ-התהליכים השלם — נתפסה בדרך אגב אותה מלכודת
+שהבריף כבר מתעד: הריגת רק ה-PID שמאזין לפורט משאירה צאצאי esbuild/workerd
+יתומים), והורמו מחדש כדי לוודא שההפעלה עצמה נקייה. אומת בסיום: אפס
+מאזינים זרים, `~/.config/.wrangler/registry/` ריק.
+
+## 2026-08-23 18:20
+
+### סלייס `ingest-worker` — סבב תיקונים אחרון אחרי אימות-הסוף (`ingest-worker-calev-final.md`, GO)
+
+דוח האימות הסופי (heavy, `0ca3b4e`) חזר GO עם DoD 17/17 ואפס רגרסיות, ועם
+שני ממצאים 🟡 שנותרו בקוד המוצר — שניהם באותו קובץ (`src/lib/server/ingest/index.ts`),
+שניהם ממשפחת "בליעה שקטה" בין הפרוקסי ל-Worker:
+
+- **ממצא 1 — `content-length` מועתק לבקשה עם גוף אחר** — `ingestWebhook()`
+  העתיק את כל כותרות המקור (חוץ מ-`cookie`/`authorization`) כולל
+  `content-length`, אבל שלח את הגוף ש**הוא** קרא. כשהשניים אינם תואמים —
+  undici זורק (`Request body length does not match content-length header`),
+  ה-Worker לא רואה כלום, הלקוח מקבל 200, ו-`WEBHOOK_FORWARD_FAILED` נשאר
+  ריק — בדיוק ההיעדר שסיכון 4 מזהיר ממנו. תוקן: `headers.delete('content-length')`
+  ו-`headers.delete('transfer-encoding')` נוספו לצד `cookie`/`authorization` —
+  אלה כותרות של שכבת-ההעברה, לא של המסר; `fetch` קובע אותן מחדש נכון לפי
+  הגוף הנשלח בפועל. `content-type` לא נגע — בלעדיו `formData()` בצד ה-Worker
+  נופל (עובדה 9 בבריף).
+- **ממצא 2 — סגמנט הספק מוזרק ל-URL הפנימי בלי קידוד** — `args.provider`
+  מגיע מפוענח מ-SvelteKit (`params.provider`) ומוזרק כמות שהוא לתבנית
+  ה-URL הפנימי. נמדד: `provider='zadarma%20'` דרך Pages → 200 ונשמר ב-D1,
+  אותה בקשה ישירות ל-Worker → 404 (שני המסלולים אמורים להתנהג זהה בחלון-
+  המעבר, §3.3). `GET /api/webhook/zadarma%3fzd_echo%3dinjected` — ה-`?`
+  המפוענח הפך לשאילתה, והגוף שחזר היה `injected`. תוקן:
+  `encodeURIComponent(args.provider)` בבניית ה-URL הפנימי.
+
+**אימות (בנוסף לארבעת השערים)**: POST בלי `Content-Type` דרך Pages → 400,
+זהה למסלול הישיר ל-Worker (לפני התיקון: 200 עם בליעה). `provider='zadarma%20'`
+→ 404 בשני המסלולים (זהה). `GET .../zadarma%3fzd_echo%3dinjected` → 404,
+`Not Found` — לא `injected`. אי-רגרסיה: POST חתום multipart אמיתי (כמו
+שזדרמה שולחת) → עדיין 200 ונשמר ב-D1 (`message`/`source`/`destination`
+תואמים למה שנשלח).
+
+**Verification**: `npm run check` → 0/0 · `tsc -p workers/ingest --noEmit`
+→ exit 0 · `npm run test:unit` → 119 pass, 0 fail · `npm run build` → exit 0 ·
+`./dev/gate-ingest.sh` → PASS 27/27 · שערי-הרגרסיה בסדר המחייב: `gate-utc.sh`
+→ PASS · `gate-m2m-api.sh` → PASS · `gate-dedup.sh` → PASS (כולל §5ב). כל
+השערים הורצו פעם נוספת אחרי הבדיקות הידניות ועברו שוב. `npm run lint` —
+כשל קדם-קיים על 45 קבצים לא-קשורים (docs/config/tests ישנים), זהה לפני
+ואחרי השינוי (הושווה בדיפ); הקובץ ששונה כאן אינו ברשימה.
+
+**חריגת-רתמה שלי (לא באג מוצר)**: בבדיקת אי-הרגרסיה הראשונה השתמשתי בשמות
+שדות שגויים (`msg`/`to` במקום `text`/`caller_did`) — הבקשה נשמרה (200) אבל
+עם `message`/`destination` ריקים. תוקן בבדיקה החוזרת עם שמות השדות הנכונים
+(`src/lib/ingest/zadarma.ts:154-156`).
+
+## 2026-08-23 17:10
+
+### סלייס `ingest-worker` — סבב תיקונים אחרי בדיקת-שלב שנייה (`ingest-worker-calev.md`, PARTIAL)
+
+בדיקת-השלב על `89ee4c6` הופקה בשני דוחות: `ingest-worker-calev-phase4.md`
+(GO, 0 באגים) ו-`ingest-worker-calev.md` (PARTIAL, 8 ממצאים — מדד תנאים
+שהראשון לא נתקל בהם, בעיקר "הWorker מת"). ארבעה ממצאים תוקנו כאן:
+
+- **`/api/numbers` (ממצא 2, 🔴 רגרסיה בחוזה קפוא)** — החזיר `200
+  {"numbers":[]}` כשה-Worker מת, בלי דרך להבדיל "אין מספרים" מ"הקליטה
+  מתה" (לפני קומיט 4 המספר הגיע מ-`env` ולכן היה תמיד לפחות אחד).
+  `ingestNumbers()` (`src/lib/server/ingest/index.ts`) מחזירה עכשיו
+  `ok: boolean`; `getAvailablePhoneNumbersResult()` חדשה ב-`sms-service.ts`
+  מעבירה אותו הלאה; `/api/numbers/+server.ts` מחזיר `503` כש-`ok===false`.
+  `+page.server.ts` לא שונה — ממשיך עם `getAvailablePhoneNumbers()` הרגילה,
+  ולכן ממשיך לרנדר גם כשה-Worker מת (§8ב בפקודת-המשימה).
+- **`zd_echo` (ממצא 6, 🟡)** — החזיר `OK` במקום ההד כשה-Worker מת, ולכן
+  אימות-אנדפוינט בפאנל של זדרמה היה נכשל בדיוק בחלון-התקלה.
+  `src/routes/api/webhook/[provider]/+server.ts` (GET): בנפילה ל-503/אין
+  binding, אם `zd_echo` קיים בשאילתה — מוחזר הערך עצמו במקום `'OK'`.
+- **כותרות סשן דולפות לפרוקסי (ממצא 8, 🟡)** — `ingestWebhook()` העתיק
+  את כל כותרות-הבקשה ל-Worker, כולל `cookie`/`authorization` של סשן
+  הדפדפן (זדרמה/ימות לא שולחים אותן). נוסף `headers.delete('cookie')` +
+  `headers.delete('authorization')` לפני ההעברה.
+- **רשומת debug יתומה (ממצא 4, 🟡, DoD 15)** — `dev/gate-dedup.sh §5ב`
+  הרג את Worker-הדיבאג ב-`kill -9`, ו-wrangler לא הספיק למחוק את רשומתו
+  מרישום ה-dev. `killtree` מקבל עכשיו סיגנל כפרמטר; §5ב שולח `TERM`,
+  ממתין עד 5 שניות, ורק אם עדיין חי שולח `KILL`, ואז בודק (`chk` חדש)
+  שהרשומה נעלמה.
+
+שני ממצאים נוספים (5 — חטיפת-רישום בין Workers זרים; 3 — כפל-קריאות
+ב-`getPhoneNumber`) לא תוקנו כאן: (5) מאפיין תפעולי של `wrangler dev`,
+כבר מתועד בסיכון 2; (3) כבר תוקן בקומיט נפרד לפני קומיט 5. פירוט מלא
+ונימוקים ב"סטיות מהתכנון" (סטייה 9) ב-`docs/briefs/ingest-worker.md`.
+
+**חריגה בסביבת-הבדיקה**: תוך כדי הריצה עלה `wrangler dev` זר (פורט 8801,
+לא שלי) על אותו worktree, עם אותו שם-worker וברירת-מחדל `--persist-to` —
+בדיוק סיכון 2. לא נגעתי בו. כשה-Worker שלי ירד בסוף העבודה, רישום
+ה-dev המשותף התרוקן (אותה תופעה שסיכון 2 מתאר) — לא ניתן לתיקון מקוד
+הסלייס.
+
+**Verification**: `npm run check` → 0/0 · `npx tsc -p workers/ingest/tsconfig.json
+--noEmit` → exit 0 · `npm run test:unit` → 119 pass, 0 fail · `npm run build`
+→ exit 0 · `./dev/gate-ingest.sh` → PASS (27/27) · `gate-utc.sh` → PASS ·
+`gate-m2m-api.sh` → PASS (`/api/numbers` עם Worker חי: 2 מספרים, אי-רגרסיה) ·
+`gate-dedup.sh` → PASS (כולל §5ב + הרשומה שנעלמת) · `gate-utc.sh` שוב → PASS.
+ידני, Worker מת (רק ה-PID שלי): `/api/numbers` עם מפתח → `503`; `zd_echo=ping123`
+→ גוף `ping123`; `/` → 200; `/api/messages` עם מפתח → 200 (`errors` לא ריק).
+`npx prettier --check` + `npx eslint` על כל הקבצים ששונו → 0 שגיאות.
+
+## 2026-08-23 15:00
+
+### סלייס `ingest-worker` — Commit 5: `limit`, תיעוד, וניקוי הערות (סיום הסלייס)
+
+- `src/lib/ingest/yemot.ts` — `YEMOT_DEFAULT_LIMIT` הועלה מ-100 ל-500. נמדד:
+  `limit=500` מתקבל ומחזיר את כל 54 השורות הקיימות; מעל 100 שורות אין ראיה —
+  המאגר המקומי קטן מזה (עובדה 15ב).
+- `src/lib/server/db/dedup.ts` — עודכנה הפסקה ⚠️ שדיברה על `getProviders()`
+  (נמחק בקומיט 4): כעת מתארת ש-`pullAll()` מושכת מימות בלבד, ושהמדיניות
+  עדיין נגזרת מה**מסלול**, לא משם-הספק.
+- `README.md` — נוספה פסקה "Worker הקליטה (`workers/ingest/`)": ארכיטקטורת
+  שני-השרתים, ומדוע `--persist-to`/`--env-file` חייבים נתיב מוחלט.
+- `.env.example` — הערה שאישורי-הספקים (`API_PASSWORD`, `YEMOT_API_KEY`,
+  `ZADARMA_KEY`/`ZADARMA_SECRET`) נצרכים ע"י ה-Worker, ובייצור מוגדרים
+  כ-`wrangler secret put` על ה-Worker (`-c workers/ingest/wrangler.jsonc`),
+  לא על Pages. `API_USERNAME` מסומן כלא-סוד (נשאר גם ב-Pages).
+- סעיף "סטיות מהתכנון" בסוף `docs/briefs/ingest-worker.md` מולא — 8 סטיות,
+  כל אחת עם מקור ועם מה שנמדד.
+
+**Verification**: `npm run check` → 0/0 · `npx tsc -p workers/ingest/tsconfig.json
+--noEmit` → exit 0 · `npm run test:unit` → 119 pass, 0 fail · `./dev/gate-ingest.sh`
+→ GATE: PASS (27/27) · `npx eslint` על הקבצים ששונו → 0 שגיאות.
+
+## 2026-08-23 14:45
+
+### סלייס `ingest-worker` — תיעוד: מלכודת-אבחון שנייה — היעלמות ה-dev registry
+
+כלב מדד (בדיקת-שלב אחרי קומיט 4, ממצא 3/עובדה 22) מלכודת שנייה, בנוסף
+ל-`--env-file` היחסי שכבר תועד למעלה — שתיהן נראות כמו באג בקוד ואינן:
+
+**רישום ה-dev registry נמחק כשסשן `wrangler dev` אחר נסגר — גם אם סשן
+אחר באותו שם עדיין חי.** התוצאה: `Pages → Worker` מחזיר 503 בזמן ששני
+התהליכים "נראים חיים" (שניהם מאזינים על הפורט שלהם). הרישום הוא קובץ
+גלובלי יחיד לפי שם (`~/.config/.wrangler/registry/<name>`, ללא pid/cwd —
+עובדה 16), ולא רשימה; סגירה של כל סשן בשם הזה מוחקת אותו, ואף סשן חי
+אחר לא נרשם-מחדש באופן יזום.
+
+- **אבחון**: `ls ~/.config/.wrangler/registry/` — אם `sms-inbox-ingest`
+  חסר, זו הסיבה (503 מ-ה-binding), לא באג בקוד הפרוקסי או ב-Worker עצמו.
+- **ריפוי**: הרמה-מחדש של ה-Worker שלך (היא זו שרושמת-מחדש).
+- **מניעה**: אל תריץ שני `wrangler dev` באותו שם במקביל — ולכן ל-Worker
+  הדיבאג ב-`gate-dedup.sh` §5ב יש `--name sms-inbox-ingest-debug` שונה
+  בכוונה.
+- כלב מדד זאת ישירות: 8 דגימות ב-64 שניות → `NO REGISTRATION` בזמן ששני
+  `wrangler dev` בשם `sms-inbox-ingest` האזינו (8801, 8802); אחרי הרמה
+  מחדש — 5/5 הצלחות.
+
+## 2026-08-23 14:40
+
+### סלייס `ingest-worker` — תיקון: `getPhoneNumber()` חוזרת להיות סינכרונית
+
+כלב (בדיקת-שלב אחרי קומיט 4, ממצא 4) מדד: `ingestNumbers()` קורא ל-API
+החי של זדרמה, ולכן המעבר של `getPhoneNumber()` דרך ה-binding הכפיל כל
+טעינת-דף מאומתת מקריאה אחת לשתיים. `data.phoneNumber` אינו נצרך באף קובץ
+`.svelte`, ו-`API_USERNAME` אינו סוד (מספר-הטלפון של החשבון, מוצג ממילא).
+זו הייתה סתירה בבריף עצמו — §9 ש"פ 8, סיכון 9 וטבלת r1 אמרו "לא לגעת",
+והסעיף המבצעי (§4 קומיט 4) אמר "מגיע מ-`ingestNumbers()`"; הבריף תוקן.
+
+**שונו**: `src/lib/server/sms-service.ts` — `getPhoneNumber()` חזרה
+להיות `export function` **סינכרונית** שקוראת `env.API_USERNAME` ישירות
+(לא דרך `ingestNumbers()`). `src/routes/+page.server.ts` — שתי הקריאות
+ל-`getPhoneNumber()` חזרו inline, בלי `await`, ומחוץ ל-`Promise.all`
+ולענף ה-`catch`. `getAvailablePhoneNumbers()` **נשארה** דרך ה-binding —
+היא זו שבאמת פונה לספקים.
+
+**Verification**: `npm run check` → 0 errors, 0 warnings · `npm run
+test:unit` → 119 pass, 0 fail · `./dev/gate-ingest.sh` → GATE: PASS (27/27,
+ללא שינוי) · `npx prettier --check` על שני הקבצים ירוק.
+
+## 2026-08-23 14:20
+
+### סלייס `ingest-worker` — Commit 4: Service Binding מ-Pages + תאימות-אחורה
+
+זהו הקומיט שמחליף את מסלול-הכתיבה של Pages — כלב-heavy (בדיקת-שלב) רץ אחריו.
+
+**חדשים**: `src/lib/server/ingest/index.ts` — צד Pages של ה-binding, אותה
+תבנית כמו `initDB`/`initKV`. `initIngest`/`getIngest` (singleton, לא זורק —
+אין binding ⇒ אזהרה + רענון חי מנוטרל, הממשק ממשיך להציג מ-D1).
+`ingestSync`/`ingestNumbers`/`ingestWebhook` — אף אחת לא זורקת, כישלון =
+ערך-נפילה + לוג. `ingestWebhook` תמיד `fetch(url, init)` (לא `fetch(request)`
+— עובדה 7), ומעביר `CF-Connecting-IP` מ-`getClientAddress()`.
+
+**שונו**: `wrangler.jsonc` (+`services`), `src/app.d.ts` (+`Platform.env.INGEST`),
+`src/hooks.server.ts` (+`initIngest`), `sms-service.ts` (`pullProviders` →
+`return ingestSync()`; `getAvailablePhoneNumbers`/`getPhoneNumber` → דרך
+`ingestNumbers()`; `getPhoneNumber` הפכה **אסינכרונית**), `+page.server.ts`
+(שתי הקריאות ל-`getPhoneNumber()` מקבלות `await`), `api/webhook/[provider]/+server.ts`
+הפך לפרוקסי שקוף (סטטוס-Worker `< 500` מועבר כמות שהוא, אחרת 200 + לוג
+`WEBHOOK_FORWARD_FAILED` עם הגוף הגולמי — לעולם לא 500).
+
+**נמחקו**: `src/lib/server/providers/{index,types,yemot,zadarma}.ts` —
+הדפוס הרחב (`grep -rnE "server/providers|from '\./providers|from '\.\./providers"`)
+מאמת שלא נותרו יבואים, כולל שני היבואים היחסיים ב-`sms-service.ts` שדפוס-grep
+צר היה מחמיץ (אביגיל r1, ממצא 3).
+
+**`dev/gate-dedup.sh` §5ב — חדש**: `ZADARMA_PROBE_SIG`/`ZADARMA_PROBE_PAYLOAD`
+כבר לא נכתבים בלוג של Pages (הקוד עבר ל-Worker). מרים Worker-דיבאג בשם
+*אחר* (`--name sms-inbox-ingest-debug --var DEBUG_WEBHOOK_RAW:1`, פורט
+`GATE_PORT3`) כדי לא לחטוף את רישום ה-dev-registry הגלובלי של ה-Worker
+האמיתי (עובדה 16); שולח webhook חתום ישירות אליו ובודק את הלוג שלו. שתי
+השורות `WEBHOOK_RAW`/`RETRYPROBE→500` נשארות בדיוק כמו היום — נשארות
+בפרוקסי. נוספה `killtree()` — עץ-תהליכים שלם, לא רק ה-PID שמאזין לפורט.
+
+**באג שנתפס תוך כדי (לא בקוד היישום — בגשר בין realms)**: `Response` שחוזר
+מ-`ingest.fetch()` (ה-binding) אינו עובר `instanceof Response` בצד SvelteKit
+dev (`workerd` מול Node — שני realms). השגיאה: `"handler should return a
+Response object"`, 500 ל-לקוח, **אף שהכתיבה ל-D1 כבר הצליחה** (הראיה: שורת
+"נכתבה ל-D1" נשארה ירוקה כל הזמן — רק בניית ה-Response ל-SvelteKit נכשלה).
+תוקן ב-`ingestWebhook()`: `await raw.arrayBuffer()` ואז `new Response(...)`
+מקומי עם הסטטוס/כותרות/גוף המקוריים.
+
+**מלכודת-תשתית שנתפסה תוך כדי בדיקת-חוסן (DoD 10)**: `wrangler dev` מרים
+**שני** תהליכי `workerd` נפרדים — אחד מאזין ל-`--port` הפומבי, ושני
+("entrypoint" פנימי, פורט אקראי) שהוא זה שה-Service Binding **באמת** מדבר
+איתו דרך ה-dev-registry (עובדה 16: הרישום גלובלי לפי שם, לא לפי פורט). הריגת
+רק ה-PID שמאזין ל-`--port` **לא** מפילה את ה-binding בפועל — נדרש להרוג את
+כל עץ-התהליכים (`npx wrangler dev` ↓ `sh` ↓ `node` ↓ `node cli.js` ↓
+`{esbuild, workerd×2}`). בדיקה ראשונה נתנה false-negative (`errors: []` למרות
+שה-Worker "מת"); אחרי הריגת העץ המלא — `errors:[{"provider":"ingest","message":"status 503"}]`,
+כצפוי. ניקוי אגרסיבי-מדי בדרך גם הרג בטעות תהליך `workerd` פנימי
+**של Pages עצמו** (KV/D1 של `getPlatformProxy`) שלא היה קשור ל-ingest Worker
+כלל — `/api/messages` קרס ל-500 עם `ECONNREFUSED`. תוקן ע"י זיהוי עץ-התהליכים
+המדויק (שרשרת `--ppid`) לפני הריגה, ולא סינון-מחרוזת רחב על `workerd`/`wrangler`.
+
+**Verification**: `npm run check` → 0/0 · `npx tsc -p workers/ingest/tsconfig.json
+--noEmit` → exit 0 · `npm run test:unit` → 119 pass, 0 fail · `npm run build`
+עם `services` ב-`wrangler.jsonc` → `✓ built`, exit 0 · `./dev/gate-ingest.sh`
+→ **GATE: PASS (כל 27 השורות)** · DoD 10 (Worker מת, ניתוח-עץ נכון): `/api/sync`
+→ `errors` לא ריק · `/api/messages` → 200 · `/` → 200 · DoD 11 (webhook עם
+Worker מת) → 200, לא 5xx · DoD 12 (cron): `curl /__scheduled` → 200, לוג
+`SCHEDULED_PULL {"inserted":0,"errors":[]}`.
+
+## 2026-08-23 13:35
+
+### סלייס `ingest-worker` — Commit 3: ה-webhook ב-Worker
+
+`workers/ingest/src/index.ts` — `GET /api/webhook/:provider` (zd_echo →
+הד, אחרת OK, ספק לא מוכר → 404) ו-`POST /api/webhook/:provider`, זהה שורה
+בשורה לראוט הקיים ב-Pages: RAW מאחורי דגל → RETRYPROBE מאחורי דגל (500
+מכוון, מחוץ ל-try) → `formData()` (כישלון → 400) → echo → אימות (כישלון →
+401) → פרסור (`null` → 200) → `insertMessage` → 200. חריגה כלשהי →
+`WEBHOOK_SAVE_FAILED` עם הגוף הגולמי, ואז 200 — לעולם לא 500 חוץ
+מ-RETRYPROBE המכוון. ה-IP מגיע מ-`cf-connecting-ip` (מחליף את
+`getClientAddress()`), עם `x-forwarded-for` גובר — כמו בקוד הקיים.
+
+`src/lib/ingest/types.ts` — נוסף `KNOWN_WEBHOOK_PROVIDERS = ['zadarma']`:
+ה-Worker הוא זה שמחזיר 404 לספק לא מוכר, גם ב-GET וגם ב-POST.
+
+**Verification**: `npx tsc -p workers/ingest/tsconfig.json --noEmit` →
+exit 0 · `npm run check` → 0/0 · `npm run test:unit` → 119 pass, 0 fail ·
+עם Worker אמיתי + Pages: `./dev/gate-ingest.sh` → **סעיף 3 ירוק (4/4)**,
+5/7/9 עדיין אדומים (ה-Service Binding מ-Pages מגיע בקומיט 4) — תואם בדיוק
+לציפיית הבריף.
+
+## 2026-08-23 13:10
+
+### סלייס `ingest-worker` — Commit 2: שלד ה-Worker, `scheduled()`, אנדפוינטים פנימיים
+
+חדשים: `workers/ingest/wrangler.jsonc` (name=`sms-inbox-ingest`,
+`triggers.crons=*/5 * * * *`, `d1_databases` — אותו `database_id` כמו Pages),
+`workers/ingest/tsconfig.json` (typecheck עצמאי, `paths.$lib` ל-`src/lib`),
+`workers/ingest/src/index.ts` — `fetch()` מטפל ב-`/internal/sync` (POST) ו-
+`/internal/numbers` (GET) מאחורי `checkApiKey` (401/503, אותה מדיניות כמו
+`apiKeyAuth.ts` ב-Pages), ומחזיר 404 לכל השאר (ה-webhook מגיע בקומיט 3).
+`scheduled()` לא בולע חריגות. כל תגובה עוברת דרך `withSource()` שמוסיפה
+`X-Ingest-Worker: sms-inbox-ingest`. `configFrom(env)` הוא המקום היחיד
+ב-Worker שנוגע ב-`env` של הספקים.
+
+**שתי מלכודות שנתפסו תוך כדי ריצה (לא חלק מהבריף — נמדדו כאן):**
+
+1. **`--env-file .env` (יחסי) לא הזריק אף משתנה ל-Worker** כש-`-c
+   workers/ingest/wrangler.jsonc` מפנה לתת-תיקייה — אותה מחלקה של באג כמו
+   `--persist-to` (עובדה 11 בבריף): הנתיב נפתר יחסית לתיקיית הקונפיג, לא ל-CWD.
+   `workers/ingest/.env` לא קיים ⇒ `/internal/numbers` החזיר 503
+   ("API_KEY is not configured"). התיקון: `--env-file "$PWD/.env"` (נתיב
+   מוחלט) — אז `/internal/numbers` החזיר 200 עם המספרים האמיתיים. הבריף
+   §0 "איך להריץ" נותן `--env-file .env` יחסי — **לתקן בהרצות הבאות**.
+2. **`grep -lc 'scheduled' … || echo 0` בשורת השער "מייצא scheduled"** — שילוב
+   `-l`+`-c` סותר: `-l` מנצח ומדפיס שם-קובץ, לא ספירה, ולכן ההשוואה ל-`1`
+   לא הייתה יכולה לעבור לעולם (גם עם `scheduled()` אמיתי בקוד). באג קדם
+   לקומיט 0 (קיים בבסיס, לא משהו שנוסף שם). תוקן ל-
+   `grep -q 'async scheduled(' … && echo yes || echo no` — נבדק שהופך ✓
+   אחרי שה-handler נכתב.
+
+**Verification**: `npx tsc -p workers/ingest/tsconfig.json --noEmit` → exit
+0 · `npm run check` → 0/0 · `npm run test:unit` → 119 pass, 0 fail ·
+`eslint`/`prettier` על `workers/ingest/` — נקי. עם Worker אמיתי (לא stub) +
+Pages: `./dev/gate-ingest.sh` → סעיפים **1, 2, 4, 8 ירוקים** (בדיוק כמו
+שהבריף חזה), 3/5/7/9 עדיין אדומים (ה-webhook טרם נכתב — קומיט 3).
+`curl /__scheduled` → `Ran scheduled event`, 200.
+
+## 2026-08-23 12:40
+
+### סלייס `ingest-worker` — Commit 1: חילוץ `src/lib/ingest/` (TDD, בלי שינוי התנהגות)
+
+חדשים: `src/lib/ingest/{types,zadarma,yemot,pull}.ts` + `zadarma.test.ts` +
+`pull.test.ts` (18 טסטים חדשים, RED→GREEN — נכתבו לפני המימוש ונכשלו על
+`ERR_MODULE_NOT_FOUND` לפני שהקבצים נוצרו). המודולים חסרי-`$env`/`$app`,
+יבוא-ריצה יחסי בלבד (`../pure/…`, `../server/logger.ts`), טיפוסים בלבד דרך
+`import type … from '$lib/types'`.
+
+- `verifyZadarma` — נשמרה קדימות ה-IP כפי שהיא בקוד (`X-Forwarded-For` גובר),
+  ונשמר במפורש שבקשה **בלי** כותרת `Signature` מתקבלת (טסט ייעודי שנועל את
+  ההתנהגות — לא הודק).
+- `pull.ts` — מנוע גנרי `pullFrom(providers[], cfg, store)` מוזרק בטסט (ספק
+  שזורק לא מפיל ספקים אחרים); `pullAll` היא חיווט הרשימה האמיתית מעליו —
+  ימות בלבד (זדרמה לא נרשמת: `fetchMessages()` שלה מחזירה `[]` גם ככה).
+- `sms-service.ts` — `ProviderError`/`PullResult` עברו ל-`ingest/types.ts`
+  ומיוצאים-מחדש (`sync.ts` מייבא `ProviderError` מכאן). `pullProviders()`
+  עצמה **לא** שונתה — עדיין `getProviders()` (משתנה בקומיט 4).
+- `providers/{zadarma,yemot}.ts` — כווצו למתאמים דקים שקוראים `$env` ומאצילים
+  ל-`$lib/ingest/*`.
+
+**מלכודת שנתפסה תוך כדי**: תיעוד בהערת-הפתיחה של הקבצים החדשים ציטט את
+הנתיב הישן `src/lib/server/providers/…` מילולית — התאמה שקרית קבועה בשורת-
+השער `אין שאריות של providers/` (סעיף 7, קומיט 0). נוסח מחדש בלי המחרוזת
+הליטרלית לפני הקומיט.
+
+**Verification**: `npm run check` → 0/0 · `npm run test:unit` → 119 pass (101
+בסיס + 18 חדשים), 0 fail · `./dev/gate-ingest.sh` (עם vite dev + stub HTTP
+על פורט ה-Worker, כדי ש-`srv()` לא יעצור) → `GATE: FAIL`, 27 שורות
+(20✗/7✓) — שורה אחת הפכה ירוקה מקומיט 0 (`src/lib/ingest קיים`), תואם
+לציפייה. `prettier --write` על שלושת הקבצים שנגעתי בהם (לא היו בפורמט
+הפרויקט); `eslint` — 0 שגיאות חדשות.
+
+## 2026-08-23 12:00
+
+### סלייס `ingest-worker` — קליטת SMS ב-Worker נפרד (Commit 0: הקשחת השער)
+
+מפריד את **הקליטה** מה**תצוגה**: קליטת זדרמה ומשיכת ימות עוברות ל-`workers/ingest/`
+(בעל אישורי-הספקים היחיד), Pages ממשיך להציג מ-D1 ופונה ל-Worker ב-Service
+Binding לרענון חי. עד שכתובת ה-webhook בממשק זדרמה תוחלף (פעולת משתמשת), שני
+המסלולים עובדים במקביל דרך פרוקסי ב-Pages.
+
+#### Commit 0 — הקשחת `dev/gate-ingest.sh` + השורות החדשות (manual)
+
+- תנאי-מוקדם `${GATE_PORT:?}`/`${GATE_WORKER_PORT:?}` — במקום `${GATE_PORT:-5173}`.
+- תנאי-מוקדם `srv()` (מ-`gate-utc.sh`) שבודק **שני** הפורטים (Pages + Worker)
+  שייכים לתהליך שה-cwd שלו הוא ה-worktree הזה, לפני כל מדידה — אחרת `GATE: ABORT`.
+- הוספת ארבעה בלוקים חדשים: §5 (Pages→Worker + כותרת `X-Ingest-Worker`, עם
+  `wsrc()` שמחזיר `<status>/<header>` מקריאה אחת), §7 (אין אישורי-ספק/שאריות
+  `providers/` ב-Pages), §8 (אנדפוינטים פנימיים `/internal/*`), §9 (מחיקת חמש
+  שורות ימות אחרונות ובדיקה שהסנכרון מחזיר אותן — לא ספירה מוחלטת, שאינה
+  מסוגלת ליפול כש-D1 המקומי כבר מכיל 54 שורות).
+- `gt()` הועתק מ-`gate-dedup.sh`.
+
+**סטייה נמדדת**: הבריף טוען "28 שורות: 22✗/6✓" אחרי קומיט 0. בפועל, גוש-הבש
+המצוטט בבריף (שהועתק מילה-במילה, מאומת ב-`grep -c 'chk "'` מול הבריף עצמו —
+15 שורות `chk` חדשות) + 12 השורות הקיימות = **27 שורות: 21✗/6✓**. הורץ עם stub
+HTTP-server על פורט ה-Worker (כדי ש-`srv()` לא יעצור בטרם-עת) — כל שורה בודדת
+תואמת בדיוק את התחזית בטבלת-ההגנה של הבריף (אילו ירוקות-בבסיס ולמה). הפער הוא
+בסיכום הפרוזה של הבריף (28/22), לא בקוד עצמו ולא בהתנהגות. תועד גם ב"סטיות
+מהתכנון" בסוף הבריף.
+
+**Verification**: `npm run check` → 0/0 · `npm run test:unit` → 101/0 fail ·
+`./dev/gate-ingest.sh` (עם stub Worker) → `GATE: FAIL`, 27 שורות (21✗/6✓),
+תואם שורה-שורה לתחזית. `lint` — 54 קבצים קיימים עם אזהרות prettier ו-3 שגיאות
+eslint שאינן קשורות (`+page.server.ts`, `demo-todo-app.spec.ts`) — קיימות
+זהות על הבסיס (`git stash` + `npm run lint` הריצו אותה תוצאה בדיוק), לא נגעתי
+בהן.
+
 ## 2026-08-23 08:00
 
 ### סלייס `utc-timestamps` — אחסון אחיד ב-UTC ל-`receive_date`

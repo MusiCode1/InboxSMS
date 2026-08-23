@@ -176,6 +176,88 @@ npm run db:migrate:local
 wrangler d1 migrations apply sms-inbox-db --remote
 ```
 
+## Worker הקליטה (`workers/ingest/`)
+
+מאז `ingest-worker`, קליטת ה-SMS (webhook זדרמה + משיכת ימות + `scheduled()`
+בקצב `*/5 * * * *`) רצה ב-Worker נפרד בשם `sms-inbox-ingest`, שהוא **הבעלים
+היחיד** של אישורי הספקים. Pages ממשיך להגיש את הממשק ואת ה-API לסוכנים,
+וקורא מ-D1 ישירות; לרענון חי הוא פונה ל-Worker דרך **Service Binding** פנימי
+(`env.INGEST`, בקונפיג `services` ב-`wrangler.jsonc`). עד להחלפת כתובת ה-webhook
+בממשק זדרמה, `src/routes/api/webhook/[provider]/+server.ts` נשאר פרוקסי שקוף —
+מסירה שמגיעה ל-Pages מועברת פנימה ל-Worker ונשמרת.
+
+אם ה-Worker נופל, הממשק **ממשיך להציג** מ-D1; רק הרענון החי נעצר (webhook
+מחזיר תמיד `< 500`, גם כשה-Worker מת).
+
+### הרצה מקומית — שני שרתים
+
+צריך להרים גם את `vite dev` (Pages) וגם את ה-Worker, ושניהם מתוך אותה תיקייה:
+
+```bash
+npx wrangler dev -c workers/ingest/wrangler.jsonc \
+  --persist-to "$PWD/.wrangler/state" \
+  --env-file "$PWD/.env" \
+  --test-scheduled
+```
+
+⚠️ **`--persist-to` ו-`--env-file` חייבים להיות נתיב מוחלט (`"$PWD/..."`).**
+שני הדגלים נפתרים **יחסית לתיקיית הקונפיג** (`workers/ingest/`), לא ל-CWD —
+נתיב יחסי גורם ל-Worker לכתוב ל-D1 מקומי אחר, או לעלות בלי משתני-הסביבה
+בשקט (בלי אזהרה ובלי חריגה). ראו `dev/gate-ingest.sh` להרמה מלאה עם בחירת
+פורטים.
+
+### פריסה לייצור (Worker + Pages)
+
+⚠️ **פעולה של בעל-החשבון בלבד. סוכן אינו מריץ אותה** — לא `wrangler deploy`,
+לא `wrangler secret put/bulk`, שום דבר עם `--remote`. הסעיף הזה הוא ראנבוק,
+לא הרשאה. **הסדר קבוע — Worker קודם, Pages אחריו**: ה-`services` binding
+ב-`wrangler.jsonc` של Pages מצביע על Worker בשם `sms-inbox-ingest`, וחייב
+שהוא כבר יתקיים בחשבון לפני שה-deploy של Pages מצליח.
+
+1. **פרוס את ה-Worker:**
+   ```
+   npm run deploy:ingest
+   ```
+2. **הגדר את סודות ה-Worker — רשימה מפורשת, לא bulk:**
+   ```
+   npm run deploy:ingest-secrets
+   ```
+   מריץ `dev/deploy-secrets-ingest.sh`, שדוחף בנפרד (`wrangler secret put`,
+   לא `bulk`) בדיוק את מה שה-Worker צריך: `ZADARMA_KEY`, `ZADARMA_SECRET`,
+   `YEMOT_API_KEY`, `API_PASSWORD`, `API_KEY` (גם ב-Pages — אותו ערך, לאימות
+   `/internal/*`), ו-`API_USERNAME` (לא סוד, אבל דרוש ל-`/internal/numbers`).
+
+   🔴 **`ZADARMA_ALLOWED_IPS` אינו ברשימה, בכוונה.** ה-`.env` המקומי מחזיק ערך-
+   פיתוח (`127.0.0.1,::1`) שדוחה **כל** מסירה אמיתית מזדרמה ב-401 — בלי 5xx,
+   בלי שער שנופל, בלי קרון שנכשל, בלי שום סימן חוץ מהודעות שנעלמות. אם המשתנה
+   מוגדר על ה-Worker נבדוק זאת: כל אימות-webhook כותב `WARN` ללוג כשהרשימה
+   בפועל מכילה `127.0.0.1`/`::1` (`src/lib/ingest/zadarma.ts`, `hasLoopbackIP`).
+   בייצור המשתנה צריך להישאר **לא-מוגדר** — הקוד נופל-אחורה ל-IPs האמיתיים של
+   זדרמה (`ZADARMA_DEFAULT_ALLOWED_IPS`).
+3. **פרוס את Pages** (רק אחרי ששני הצעדים הקודמים הצליחו):
+   ```
+   npm run deploy:pages
+   ```
+   (`npm run deploy:cloudflare` מריץ את שני הצעדים 1+3 בסדר הנכון בבת אחת —
+   אבל **לא** את הגדרת הסודות, שלב 2, שנשאר ידני ומודע.)
+4. **🔴 הסר את סודות-הספקים שכבר יושבים על Pages** מלפני `ingest-worker` —
+   הם שייכים ל-Worker בלבד עכשיו:
+   ```
+   npx wrangler pages secret delete ZADARMA_KEY
+   npx wrangler pages secret delete ZADARMA_SECRET
+   npx wrangler pages secret delete YEMOT_API_KEY
+   npx wrangler pages secret delete API_PASSWORD
+   ```
+   `npm run deploy:cloudflare-secrets` הישן (`wrangler pages secret bulk .env`)
+   **חסום במכוון** — הוא היה דוחף את כל 14 המפתחות מ-`.env`, כולל ארבעת אלה,
+   בחזרה ל-Pages. סודות ש-Pages כן צריך (`KV_*`, `CLIENT_USERNAME/PASSWORD`,
+   `API_KEY`, `API_USERNAME`) — הגדירו אותם ידנית: `wrangler pages secret put <KEY>`.
+5. **רק בסוף, כשהכל למעלה עובד:** החלף את כתובת ה-webhook בפאנל של זדרמה
+   לכתובת של Pages בייצור. **זו פעולת-משתמשת מובהקת** — היא יוצאת מהריפו
+   לגמרי, ואחריה כל מסירה אמיתית מתחילה לזרום. ודא **בלי סלאש-סופי** —
+   `/api/webhook/zadarma/` נסבל ב-Worker (תוקן, ממצא 7), אבל אין סיבה
+   להסתמך על זה בכתובת שמודבקת פעם אחת ונשארת.
+
 ## API לסוכנים (M2M)
 
 שלושה אנדפוינטים למכונה-מול-מכונה — סוכן אוטומטי עם מפתח API, בלי דפדפן ובלי סשן:
