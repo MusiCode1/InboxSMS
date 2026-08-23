@@ -69,6 +69,20 @@ export async function getAvailablePhoneNumbers(): Promise<string[]> {
 }
 
 /**
+ * כמו `getAvailablePhoneNumbers()`, אבל שומרת את `ok` — כדי ש-`/api/numbers`
+ * (חוזה קפוא, פקודת-המשימה §2) יוכל להבדיל «אין מספרים» מ-«הקליטה מתה» ולהחזיר
+ * 503 במקום 200 עם רשימה ריקה. `+page.server.ts` ממשיך להשתמש ב-הפונקציה
+ * הרגילה — הממשק ממשיך לרנדר גם כש-`ok === false` (§8ב).
+ */
+export async function getAvailablePhoneNumbersResult(): Promise<{
+	ok: boolean;
+	numbers: string[];
+}> {
+	const { ok, numbers } = await ingestNumbers();
+	return { ok, numbers };
+}
+
+/**
  * קיבוץ לפי יעד. **אינווריאנט זוגיות**: מפתחות הדליים (שורות 73, 78) וההשמה אליהם
  * (שורה 98) חייבים לעבור את **אותו** מנרמל — `formatPhone`. החלפה של צד אחד בלבד
  * ב-`toLocalPhone`/`nationalNumber` תשבור את הקיבוץ **בשקט**: הודעות ייפלו לדלי חדש

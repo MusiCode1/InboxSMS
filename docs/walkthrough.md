@@ -1,5 +1,55 @@
 # InboxSMS - יומן פיתוח
 
+## 2026-08-23 17:10
+
+### סלייס `ingest-worker` — סבב תיקונים אחרי בדיקת-שלב שנייה (`ingest-worker-calev.md`, PARTIAL)
+
+בדיקת-השלב על `89ee4c6` הופקה בשני דוחות: `ingest-worker-calev-phase4.md`
+(GO, 0 באגים) ו-`ingest-worker-calev.md` (PARTIAL, 8 ממצאים — מדד תנאים
+שהראשון לא נתקל בהם, בעיקר "הWorker מת"). ארבעה ממצאים תוקנו כאן:
+
+- **`/api/numbers` (ממצא 2, 🔴 רגרסיה בחוזה קפוא)** — החזיר `200
+  {"numbers":[]}` כשה-Worker מת, בלי דרך להבדיל "אין מספרים" מ"הקליטה
+  מתה" (לפני קומיט 4 המספר הגיע מ-`env` ולכן היה תמיד לפחות אחד).
+  `ingestNumbers()` (`src/lib/server/ingest/index.ts`) מחזירה עכשיו
+  `ok: boolean`; `getAvailablePhoneNumbersResult()` חדשה ב-`sms-service.ts`
+  מעבירה אותו הלאה; `/api/numbers/+server.ts` מחזיר `503` כש-`ok===false`.
+  `+page.server.ts` לא שונה — ממשיך עם `getAvailablePhoneNumbers()` הרגילה,
+  ולכן ממשיך לרנדר גם כשה-Worker מת (§8ב בפקודת-המשימה).
+- **`zd_echo` (ממצא 6, 🟡)** — החזיר `OK` במקום ההד כשה-Worker מת, ולכן
+  אימות-אנדפוינט בפאנל של זדרמה היה נכשל בדיוק בחלון-התקלה.
+  `src/routes/api/webhook/[provider]/+server.ts` (GET): בנפילה ל-503/אין
+  binding, אם `zd_echo` קיים בשאילתה — מוחזר הערך עצמו במקום `'OK'`.
+- **כותרות סשן דולפות לפרוקסי (ממצא 8, 🟡)** — `ingestWebhook()` העתיק
+  את כל כותרות-הבקשה ל-Worker, כולל `cookie`/`authorization` של סשן
+  הדפדפן (זדרמה/ימות לא שולחים אותן). נוסף `headers.delete('cookie')` +
+  `headers.delete('authorization')` לפני ההעברה.
+- **רשומת debug יתומה (ממצא 4, 🟡, DoD 15)** — `dev/gate-dedup.sh §5ב`
+  הרג את Worker-הדיבאג ב-`kill -9`, ו-wrangler לא הספיק למחוק את רשומתו
+  מרישום ה-dev. `killtree` מקבל עכשיו סיגנל כפרמטר; §5ב שולח `TERM`,
+  ממתין עד 5 שניות, ורק אם עדיין חי שולח `KILL`, ואז בודק (`chk` חדש)
+  שהרשומה נעלמה.
+
+שני ממצאים נוספים (5 — חטיפת-רישום בין Workers זרים; 3 — כפל-קריאות
+ב-`getPhoneNumber`) לא תוקנו כאן: (5) מאפיין תפעולי של `wrangler dev`,
+כבר מתועד בסיכון 2; (3) כבר תוקן בקומיט נפרד לפני קומיט 5. פירוט מלא
+ונימוקים ב"סטיות מהתכנון" (סטייה 9) ב-`docs/briefs/ingest-worker.md`.
+
+**חריגה בסביבת-הבדיקה**: תוך כדי הריצה עלה `wrangler dev` זר (פורט 8801,
+לא שלי) על אותו worktree, עם אותו שם-worker וברירת-מחדל `--persist-to` —
+בדיוק סיכון 2. לא נגעתי בו. כשה-Worker שלי ירד בסוף העבודה, רישום
+ה-dev המשותף התרוקן (אותה תופעה שסיכון 2 מתאר) — לא ניתן לתיקון מקוד
+הסלייס.
+
+**Verification**: `npm run check` → 0/0 · `npx tsc -p workers/ingest/tsconfig.json
+--noEmit` → exit 0 · `npm run test:unit` → 119 pass, 0 fail · `npm run build`
+→ exit 0 · `./dev/gate-ingest.sh` → PASS (27/27) · `gate-utc.sh` → PASS ·
+`gate-m2m-api.sh` → PASS (`/api/numbers` עם Worker חי: 2 מספרים, אי-רגרסיה) ·
+`gate-dedup.sh` → PASS (כולל §5ב + הרשומה שנעלמת) · `gate-utc.sh` שוב → PASS.
+ידני, Worker מת (רק ה-PID שלי): `/api/numbers` עם מפתח → `503`; `zd_echo=ping123`
+→ גוף `ping123`; `/` → 200; `/api/messages` עם מפתח → 200 (`errors` לא ריק).
+`npx prettier --check` + `npx eslint` על כל הקבצים ששונו → 0 שגיאות.
+
 ## 2026-08-23 15:00
 
 ### סלייס `ingest-worker` — Commit 5: `limit`, תיעוד, וניקוי הערות (סיום הסלייס)

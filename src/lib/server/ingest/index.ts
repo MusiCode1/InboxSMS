@@ -69,12 +69,22 @@ export async function ingestSync(): Promise<PullResult> {
 	}
 }
 
-/** אינה זורקת. כישלון = ערך-נפילה + לוג. */
-export async function ingestNumbers(): Promise<{ phoneNumber?: string; numbers: string[] }> {
+/**
+ * אינה זורקת. כישלון = ערך-נפילה + לוג.
+ *
+ * `ok` מבדיל «הקליטה ענתה, ואין לה מספרים» מ-«הקליטה לא ענתה בכלל» — בלי זה
+ * שני המצבים נראים זהים (`numbers: []`), וצרכן ה-API לא יכול להבדיל «אין
+ * מספרים» מ-«התשתית למטה» (כלב, בדיקת-שלב אחרי קומיט 4, ממצא 2).
+ */
+export async function ingestNumbers(): Promise<{
+	ok: boolean;
+	phoneNumber?: string;
+	numbers: string[];
+}> {
 	const ingest = getIngest();
 	if (!ingest) {
 		apiLogger.warn('Ingest: getAvailablePhoneNumbers ללא binding — מדלג');
-		return { numbers: [] };
+		return { ok: false, numbers: [] };
 	}
 	try {
 		const res = await ingest.fetch(`${INTERNAL_BASE}/internal/numbers`, {
@@ -83,13 +93,14 @@ export async function ingestNumbers(): Promise<{ phoneNumber?: string; numbers: 
 		});
 		if (!res.ok) {
 			apiLogger.warn({ status: res.status }, 'Ingest: /internal/numbers החזיר סטטוס לא תקין');
-			return { numbers: [] };
+			return { ok: false, numbers: [] };
 		}
-		return (await res.json()) as { phoneNumber?: string; numbers: string[] };
+		const body = (await res.json()) as { phoneNumber?: string; numbers: string[] };
+		return { ok: true, ...body };
 	} catch (error) {
 		const message = error instanceof Error ? error.message : 'unknown';
 		apiLogger.error({ error: message }, 'Ingest: /internal/numbers נכשל');
-		return { numbers: [] };
+		return { ok: false, numbers: [] };
 	}
 }
 
@@ -108,7 +119,11 @@ export async function ingestWebhook(args: {
 	const ingest = getIngest();
 	if (!ingest) return null;
 
+	// הספקים (זדרמה/ימות) לא שולחים cookie/authorization — אלה שייכים לסשן
+	// הדפדפן של המשתמשת, ואין ל-Worker בהן צורך (כלב, בדיקת-שלב, ממצא 8).
 	const headers = new Headers(args.headers);
+	headers.delete('cookie');
+	headers.delete('authorization');
 	headers.set('CF-Connecting-IP', args.clientIp);
 
 	try {

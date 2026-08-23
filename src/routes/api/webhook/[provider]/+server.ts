@@ -27,6 +27,10 @@ export const GET: RequestHandler = async ({ request, params, url, getClientAddre
 	if (response && response.status < 500) return response;
 
 	apiLogger.warn({ provider: params.provider, status: response?.status }, 'WEBHOOK_FORWARD_FAILED');
+	// zd_echo הוא אימות-אנדפוינט טהור בפאנל של זדרמה — אינו דורש את ה-Worker,
+	// ולכן לא צריך ליפול איתו (כלב, בדיקת-שלב, ממצא 6).
+	const zdEcho = url.searchParams.get('zd_echo');
+	if (zdEcho !== null) return new Response(zdEcho);
 	return new Response('OK');
 };
 

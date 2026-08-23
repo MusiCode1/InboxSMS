@@ -33,7 +33,10 @@ bumpprobe(){ local o; o=$(node dev/probe-bump.mjs 2>/dev/null | sed -n 's/^PROBE
 PROBES='WEBHOOK_RAW|ZADARMA_PROBE_SIG|ZADARMA_PROBE_PAYLOAD|RETRYPROBE_500'
 # הורג עץ-תהליכים שלם (npx wrangler dev מותיר צאצאי esbuild/workerd יתומים אם
 # הורגים רק את ה-PID שמאזין לפורט — נמדד בפועל, ingest-worker קומיט 4).
-killtree(){ local root="$1" kid; for kid in $(ps -o pid= --ppid "$root" 2>/dev/null); do killtree "$kid"; done; kill -9 "$root" 2>/dev/null; }
+# 🔴 סיגנל כפרמטר, לא -9 קבוע: kill -9 לא נותן ל-wrangler למחוק את רשומתו
+# מרישום ה-dev, והרשומה נשארת יתומה עם פורט מת (כלב, בדיקת-שלב, ממצא 4).
+# הקורא שולח TERM קודם וממתין; -9 רק אם התהליך לא הגיב.
+killtree(){ local sig="$1" root="$2" kid; for kid in $(ps -o pid= --ppid "$root" 2>/dev/null); do killtree "$sig" "$kid"; done; kill "-$sig" "$root" 2>/dev/null; }
 
 [ -n "$SEC" ] || die "ZADARMA_SECRET חסר ב-.env"
 [ -n "$KEY" ] || die "API_KEY חסר ב-.env"
@@ -122,8 +125,18 @@ else
   # שורה נפרדת ל-SIG: בלעדיה מחיקת ZADARMA_PROBE_SIG לבדו עוברת את כל השער (אביגיל r1, ממצא 5).
   chk "DEBUG_WEBHOOK_RAW=1 → חתימת זדרמה בלוג (Worker)" "$(yn "$(cnt "$WDBGLOG" 'ZADARMA_PROBE_SIG' 1)")" yes
 fi
-killtree "$WDBGPID"; sleep 3
+# כיבוי מנומס: TERM ואז המתנה עד ~5 שניות; -9 רק אם עדיין חי (ראו הערה ליד killtree).
+killtree TERM "$WDBGPID"
+for i in $(seq 1 10); do kill -0 "$WDBGPID" 2>/dev/null || break; sleep 0.5; done
+if kill -0 "$WDBGPID" 2>/dev/null; then
+  echo "    ⚠ Worker-הדיבאג לא נענה ל-TERM תוך 5 שניות — kill -9"
+  killtree KILL "$WDBGPID"
+  sleep 1
+fi
 ss -ltnH "sport = :$WDBGPORT" | grep -q . && echo "    ⚠ פורט $WDBGPORT עדיין תפוס"
+REG="$HOME/.config/.wrangler/registry/sms-inbox-ingest-debug"
+chk "רשומת sms-inbox-ingest-debug נעלמה מהרישום" "$([ -f "$REG" ] && echo present || echo absent)" absent
+[ -f "$REG" ] && rm -f "$REG"
 
 echo "--- 6. חיווט insertWithBump מול D1 אמיתי (miniflare) ---"
 # דרך HTTP אי אפשר לכפות שתי מסירות באותה מילישנייה — receive_date נגזר מהשעון.
