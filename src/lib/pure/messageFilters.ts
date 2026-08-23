@@ -36,8 +36,10 @@ export function filterMessages(rows: StoredMessage[], opts: MessageFilter): Stor
 		});
 	}
 
-	// מיון ב-JS ולא ב-SQL: ב-D1 מעורבים שני פורמטים (ISO מזדרמה, ערום מימות —
-	// עובדה 7), ו-`ORDER BY receive_date DESC` משווה אותם לקסיקוגרפית.
+	// מיון ב-JS ולא ב-SQL: מאז utc-timestamps כל receive_date ב-D1 הוא
+	// ISO-8601 UTC אחיד, ו-`ORDER BY receive_date DESC` כבר היה נכון. המיון
+	// כאן נשאר בכל זאת — כרשת-ביטחון, ומפני ש-`sinceSeconds` ממילא מפרש כל
+	// חותמת עם parseServerDate בשורה שמעל.
 	out = [...out].sort(
 		(a, b) => parseServerDate(b.receive_date, tz) - parseServerDate(a.receive_date, tz)
 	);

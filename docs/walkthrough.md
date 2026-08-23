@@ -1,5 +1,137 @@
 # InboxSMS - יומן פיתוח
 
+## 2026-08-23 08:00
+
+### סלייס `utc-timestamps` — אחסון אחיד ב-UTC ל-`receive_date`
+
+`receive_date` ב-D1 היה מאוחסן בשני פורמטים (ערום-ישראל מימות, ISO-Z מזדרמה),
+ולכן `ORDER BY`/`LIMIT` ב-SQL היו לקסיקוגרפיים ולא כרונולוגיים, וצרכן חיצוני
+שמפרסר את השדה מקבל הפרש של עד 3 שעות. הסלייס מאחד את שני המסלולים ל-ISO-8601
+UTC עם `Z`, ממיר את 53 השורות הקיימות במיגרציה, ומחזיר את התצוגה לשעון ישראל
+בכל אזור-זמן.
+
+> ⚠️ **מצב חריג בדיספאץ'**: הבריף עבר חמישה סבבי אביגיל בלי להגיע ל-READY —
+> תקרת פקודת-המשימה §5 מוצתה. המשתמשת הכריעה לשגר בכל זאת, כי הפילוח הראה
+> ש-9/10 החוסמים היו ברתמת-האימות (פורטים, שרתים, פיצול-SQL) ואף אחד לא
+> בקומיטים 1-5; אביגיל r5: «תוכן הסלייס עצמו — נקי». בוצע לפי הבריף r6.
+
+#### מה בוצע — חמישה קומיטים
+
+**Commit 1 — `toUtcIso` במודול הטהור (TDD)**
+
+- `src/lib/pure/datetime.ts` — פונקציה חדשה: מנרמלת חותמת ל-ISO-8601 UTC עם
+  `Z` (משתמשת ב-`parseServerDate` הקיים, ולכן DST מטופל). אידמפוטנטית; קלט
+  לא-נפרס מוחזר כמות שהוא. לא נגעה ב-`parseServerDate`/`formatServerDate`/
+  `timezoneOffsetMs`/`BARE_DATETIME`.
+- `src/lib/pure/datetime.test.ts` — תשעה טסטים חדשים תחת `describe('toUtcIso')`,
+  כולל טסט-חובה לאי-תלות ב-TZ של המכונה (`toUtcIso(..., 'UTC')`).
+- RED→GREEN: נכתבו הטסטים תחילה (ייבוא של פונקציה שלא קיימת ⇒ 100 pass/1 fail
+  ברמת הקובץ), ואז המימוש.
+
+**Commit 2 — המרה בכתיבה במסלול ימות (integration)**
+
+- `src/lib/server/providers/yemot.ts` — `fetchMessages()` ממירה כל
+  `receive_date` שמגיע ערום דרך `toUtcIso`, בגבול שבו הפורמט הזר נכנס. חותמת
+  שאינה נפרסת נשמרת כמות שהיא ונרשמת `YEMOT_DATE_UNPARSED` (לא מפילים משיכה
+  שלמה בגלל שורה אחת). `ISO_Z_RE` הוגדר מקומית (2 שורות) — לא יובא מ-`dedup.ts`,
+  ששם הוא `const` פרטי עם קבוצות-לכידה למטרה אחרת. לא נגעה ב-`apiClient`,
+  ב-`getApiToken` או בטיפוסים.
+- לא הורץ סנכרון/שער בין קומיט 2 ל-3, לפי הוראת הבריף (`yemot.ts` מייבא
+  `$env/dynamic/private` ⇒ אין טסט-יוניט ישיר; הכיסוי הוא השער — M2).
+
+**Commit 3 — `migrations/0002_utc_receive_date.sql` (integration)**
+
+- קובץ מיגרציה חדש, הועתק מהבריף **מילה במילה** (כולל הערות, `;` שבתוכן,
+  ותווי-RTL) — לא שונה כלל. שלב 1 מרפא כפילויות-פריסה (שורה ערומה שכבר
+  קיבלה תאום-ISO); שלב 2 ממיר את כל השורות הערומות הנותרות עם `CASE` ל-DST
+  (גבולות 03:00/01:00, מכוילים ל-`parseServerDate`).
+- הורצה ב-`npx wrangler d1 migrations apply sms-inbox-db --local` (**לא**
+  `--file`) — כך ש-`0002_utc_receive_date.sql` נרשם בפועל ב-`d1_migrations`
+  המקומי (הראיה שהמיגרציה רצה כאן, לא רק שהיא קיימת בענף).
+- **בדיקת-שלב (calev, GO, 0 ממצאים)**: לפי §8 בבריף (tier: light + בדיקת-שלב
+  אחרי קומיט 3, "המיגרציה — שם כל הסיכון"). כלב אימת באופן עצמאי את הפרוב,
+  את האידמפוטנטיות על נתונים אמיתיים (DoD 7), את `bare=0`/`yemot=53` (DoD 8-9),
+  את רישום המיגרציה בפנקס, ואת השער המלא (`GATE: PASS` 13/13).
+  דוח: `reports/InboxSMS/utc-timestamps-calev.md`.
+
+**Commit 4 — התצוגה חוזרת לשעון ישראל, בכל אזור-זמן (integration)**
+
+- `src/lib/components/Message.svelte` — `new Date(message.receive_date).toLocaleString()`
+  → `formatServerDate(message.receive_date)`, עם ייבוא אחרי `formatPhone`.
+  לא ליטוש: אחרי קומיט 2-3 הקלט הוא `…Z`, ו-`toLocaleString()` ללא פרמטרים
+  היה מציג 12:10 בברלין / 6:10 בניו-יורק / 10:10 ב-SSR של Cloudflare (UTC) —
+  כלומר גם המשתמשת בישראל הייתה רואה הבזק שגוי לפני ה-hydration.
+- אחרי הקומיט הזה: `GATE_PORT=5274 ./dev/gate-utc.sh` → `GATE: PASS`, 13/13.
+
+**Commit 5 — תיעוד (none)**
+
+- `src/lib/pure/messageFilters.ts` (שורות 39-40, רק ההערה) — הרציונל למיון
+  ב-JS עודכן: לא כי יש שני פורמטים (זה כבר לא נכון), אלא כרשת-ביטחון ומפני
+  ש-`sinceSeconds` ממילא מפרש כל חותמת.
+- `src/lib/server/db/mock.ts` — הערה חדשה מעל `getAllMessages`: המיון
+  ב-`localeCompare` הוא עכשיו מיון נכון ולא מקרי (פורמט אחיד). הקוד עצמו
+  לא השתנה.
+- `src/lib/server/db/dedup.ts` (שורות 41-43, רק ה-JSDoc) — הדוגמה של הפורמט
+  הערום של ימות כקלט אפשרי ל-`bumpReceiveDate` הוסרה מהתיעוד: הפונקציה רצה
+  רק במסלול ה-webhook, ומעבר ימות ל-ISO אינו נוגע בה. `bumpReceiveDate`
+  עצמה לא השתנתה.
+- `README.md` — נבדק (`grep -n 'תאריך'`), שתי שורות תיאוריות בלבד, אין מה
+  לעדכן.
+- `docs/decisions/InboxSMS.md` — לא נגעתי (של מרדכי).
+
+#### DoD — 16/16, עם הפקודה והפלט
+
+| # | בדיקה | פקודה | תוצאה |
+|---|---|---|---|
+| 1 | typecheck | `npm run check` | `0 errors and 0 warnings` |
+| 2 | יוניט | `npm run test:unit` | `# tests 101 · # pass 101 · # fail 0` (מ-92 בבסיס) |
+| 3 | יוניט בלי-TZ | `TZ=UTC npm run test:unit` · `TZ=America/New_York npm run test:unit` | `101/101` בשתיהן — זהה ל-2 |
+| 4 | build | `fnm use 22 && npm run build` | `✓ built in 6.07s`, `✔ done`, exit 0 |
+| 5 | השער | `GATE_PORT=5274 ./dev/gate-utc.sh` | `GATE: PASS`, 13/13 |
+| 6 | הפרוב לבדו | `node dev/probe-utc-migration.mjs` | `PROBE_UTC: bare=1833 mismatches=0 iso_untouched=2 idempotent=yes anchors=3/3 healed=3/3` |
+| 7 | אידמפוטנטיות נתונים אמיתיים | `wrangler d1 execute … --file=migrations/0002_utc_receive_date.sql` פעם שנייה, אז `SELECT count(*) … provider='yemot'` | `53` — ללא שינוי, בלי שגיאה |
+| 8 | אפס שורות ערומות | `SELECT count(*) n FROM messages WHERE receive_date LIKE '____-__-__ __:__:__'` | `0` |
+| 9 | אפס כפילויות | `SELECT count(*) n FROM messages WHERE provider='yemot'` | `53` — לא 106 |
+| 10 | אי-רגרסיה A | `./dev/gate-m2m-api.sh` | `GATE: PASS` |
+| 11 | אי-רגרסיה B | `GATE_LOG=/tmp/utc-dev-5274.log ./dev/gate-dedup.sh` | `GATE: PASS`. §9 ש"פ 5 של הבריף: הצירוף עם `GATE_LOG` חי לא הורץ קודם — הורץ כאן, עבר (0 סמני-מדידה בלוג, כצפוי כברירת מחדל) |
+| 12 | הסכימה לא נגעה | `git diff integration/run-utc-timestamps -- migrations/0001_create_messages.sql` | ריק |
+| 13 | השער והפרוב לא נגעו | `git diff integration/run-utc-timestamps -- dev/gate-utc.sh dev/probe-utc-migration.mjs` | ריק |
+| 14 | אין `--remote` | `grep -rn -- '--remote' dev/ src/ migrations/ package.json` | ריק |
+| 15 | ראיה על תאריך לא-נפרס | `grep -rn 'YEMOT_DATE_UNPARSED' src/` | שורה אחת ב-`yemot.ts` |
+| 16 | אפס יתומים משלך | כיבוי לפי `readlink /proc/<pid>/cwd`, אז `ss -ltnH "sport = :5274"` | ריק — שוחרר |
+
+#### בדיקת-שלב + בדיקת-סוף (calev)
+
+- **בדיקת-שלב אחרי קומיט 3** (calev, mode: phase): **GO**, 0 ממצאים. אימת
+  עצמאית את הפרוב, DoD 7-9, רישום המיגרציה בפנקס, והשער המלא.
+- **בדיקת-סוף** (calev, mode: light): ראו הכרזת-הסיום.
+
+#### סטיות מהתכנון
+
+1. **בדיקת-שלב אחרי קומיט 3 הורצה אחרי קומיט 4, לא ביניהם.** הבריף מסמן
+   ב-§8 שנדרשת בדיקת-שלב אחרי קומיט 3 לפני שממשיכים; המשכתי ישר לקומיט 4
+   ורק אז שמתי לב וקראתי לכלב. מצב ה-D1 והמיגרציה לא הושפעו מקומיט 4
+   (נוגע רק ב-`Message.svelte`), כך שהבדיקה מול `HEAD` הנוכחי שקולה לבדיקה
+   מול קומיט 3 עצמו — וכלב אכן קיבל GO, 0 ממצאים. תיעוד ולא תיקון, כי אין
+   מה לתקן: התוצאה הייתה זהה.
+2. **`npm run lint` נכשל (exit=1) על 51 קבצים** — פרישת פורמט/eslint
+   שאינה קשורה לסלייס. נמדד שזו תופעה זהה בדיוק על הבסיס (`git stash` +
+   `npm run lint` נתן אותה רשימת קבצים ואותו exit code). קבצי הסלייס
+   (`datetime.ts`, `datetime.test.ts`, `yemot.ts`, `Message.svelte`,
+   `messageFilters.ts`, `mock.ts`, `dedup.ts`) אינם ברשימה. לא תוקן — מחוץ
+   ל-scope, ותיקון פורמט רחב-ריפו עלול לגעת בקבצים שהבריף אוסר לגעת בהם.
+3. **DoD 11 עם `GATE_LOG` חי** — §9 ש"פ 5 של הבריף מציין שהצירוף הזה מעולם
+   לא הורץ. הורץ כאן לראשונה: `GATE: PASS`, סעיף 3 (0 סמני-מדידה בלוג) עבר
+   באמת ולא בטאוטולוגיה. אין ממצא לדווח.
+
+#### קבצים ששונו
+
+`src/lib/pure/datetime.ts` · `src/lib/pure/datetime.test.ts` ·
+`src/lib/server/providers/yemot.ts` · `migrations/0002_utc_receive_date.sql`
+(חדש) · `src/lib/components/Message.svelte` · `src/lib/pure/messageFilters.ts`
+· `src/lib/server/db/mock.ts` · `src/lib/server/db/dedup.ts` ·
+`docs/walkthrough.md` (זה).
+
 ## 2026-08-22 20:14
 
 ### סלייס `dedup-by-provider` — Commit 5: נשא במילישניות ב-`bumpReceiveDate`
