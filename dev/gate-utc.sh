@@ -55,6 +55,6 @@ chk "אין toLocaleString ערום על receive_date"  "$(grep -c 'receive_date
 
 echo "--- 7. המיגרציה נכונה גם על ימי-המעבר (סינתטי — אינו נוגע ב-D1 המקומי) ---"
 chk "פרוב המיגרציה" "$(node dev/probe-utc-migration.mjs 2>/dev/null | grep -o '^PROBE_UTC: .*' || echo ERR)" \
-    "PROBE_UTC: bare=1833 mismatches=0 iso_untouched=2 idempotent=yes anchors=3/3"
+    "PROBE_UTC: bare=1833 mismatches=0 iso_untouched=2 idempotent=yes anchors=3/3 healed=3/3"
 
 [ $FAIL -eq 0 ] && { echo "GATE: PASS"; exit 0; } || { echo "GATE: FAIL"; exit 1; }

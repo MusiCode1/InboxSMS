@@ -49,6 +49,18 @@ BARE.push('2026-08-16 13:10:02'); // השורה שסעיף 3 של השער בו�
 
 const ISO = ['2026-08-23T00:55:41.543Z', '2026-08-23T00:56:28.384Z'];
 
+/**
+ * תרחיש "‏נפרס לפני שהמיגרציה רצה": ‏הקוד החדש כבר ממיר בכתיבה, ‏משיכה אחת הספיקה
+ * ‏להיכנס, ‏ועכשיו לכל שורה ערומה יש **‏תאום-ISO** ‏עם אותו `source` ‏ואותו `provider`.
+ * ‏בלי שלב-הריפוי ה-`UPDATE` ‏מתנגש ב-`UNIQUE(source, receive_date, provider)` ‏ו**‏קורס** —
+ * ‏והמיגרציה בייצור נכשלת בדיוק ברגע שהיא הכי דרושה. ‏הערכים קבועים, ‏לא נגזרים.
+ */
+const DUP = [
+	['2026-07-04 09:15:00', '2026-07-04T06:15:00.000Z'], // IDT
+	['2025-12-05 20:00:00', '2025-12-05T18:00:00.000Z'], // IST
+	['2026-03-27 04:30:00', '2026-03-27T01:30:00.000Z'] //  יום המעבר, אחרי 03:00
+];
+
 /** ערכים קבועים — במכוון **לא** נגזרים מ-`datetime.ts`. */
 const ANCHORS = [
 	['2026-08-16 13:10:02', '2026-08-16T10:10:02.000Z'], // IDT, +3
@@ -77,7 +89,12 @@ async function measure(migration, parseServerDate) {
 		let i = 0;
 		const stmts = [
 			...BARE.map((rd) => ins.bind(`b${i}`, `s${i++}`, '972559661922', rd, 'yemot')),
-			...ISO.map((rd) => ins.bind(`z${i}`, `s${i++}`, '972559661922', rd, 'zadarma'))
+			...ISO.map((rd) => ins.bind(`z${i}`, `s${i++}`, '972559661922', rd, 'zadarma')),
+			// כל זוג חולק `source` — זה מה שהופך אותו להתנגשות.
+			...DUP.flatMap(([bareRd, isoRd], k) => [
+				ins.bind(`dup${k}`, `dup${k}`, '972559661922', bareRd, 'yemot'),
+				ins.bind(`dup${k}`, `dup${k}`, '972559661922', isoRd, 'yemot')
+			])
 		];
 		for (let k = 0; k < stmts.length; k += 500) await db.batch(stmts.slice(k, k + 500));
 
@@ -93,8 +110,22 @@ async function measure(migration, parseServerDate) {
 		await run(migration); // הרצה שנייה — אידמפוטנטיות (§6.1 בפקודת-המשימה)
 		const idempotent = (await snapshot()) === after1;
 
-		const { results } = await db.prepare('SELECT receive_date FROM messages ORDER BY id').all();
+		const { results } = await db
+			.prepare("SELECT source, receive_date FROM messages WHERE source NOT LIKE 'dup%' ORDER BY id")
+			.all();
 		const got = results.map((r) => String(r.receive_date));
+
+		const healed = (
+			await Promise.all(
+				DUP.map(async ([, isoRd], k) => {
+					const { results: r } = await db
+						.prepare('SELECT receive_date FROM messages WHERE source = ?')
+						.bind(`dup${k}`)
+						.all();
+					return r.length === 1 && String(r[0].receive_date) === isoRd;
+				})
+			)
+		).filter(Boolean).length;
 
 		let mismatches = 0;
 		BARE.forEach((L, k) => {
@@ -103,7 +134,10 @@ async function measure(migration, parseServerDate) {
 		const isoUntouched = ISO.filter((v, k) => got[BARE.length + k] === v).length;
 		const anchors = ANCHORS.filter(([L, U]) => got[BARE.indexOf(L)] === U).length;
 
-		return `bare=${BARE.length} mismatches=${mismatches} iso_untouched=${isoUntouched} idempotent=${idempotent ? 'yes' : 'no'} anchors=${anchors}/3`;
+		return (
+			`bare=${BARE.length} mismatches=${mismatches} iso_untouched=${isoUntouched}` +
+			` idempotent=${idempotent ? 'yes' : 'no'} anchors=${anchors}/3 healed=${healed}/3`
+		);
 	} finally {
 		await mf.dispose();
 	}
