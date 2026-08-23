@@ -11,6 +11,12 @@ q(){ npx wrangler d1 execute sms-inbox-db --local --command="$1" --json 2>/dev/n
      | python3 -c 'import sys,json;r=sys.stdin.read();i=r.find("[");o=json.loads(r[i:])[0]["results"];print(o[0][list(o[0])[0]] if o else "EMPTY")' 2>/dev/null || echo ERR; }
 sig(){ node -e 'const{createHmac}=require("node:crypto");process.stdout.write(Buffer.from(createHmac("sha1",process.argv[2]).update(process.argv[1]).digest("hex")).toString("base64"))' "$1" "$SEC"; }
 
+echo "--- 0. תנאי-מוקדם: ב-D1 המקומי יש את שורות ימות שלפני ההמרה ---"
+# 🔴 בלי השורה הזאת סעיפים 2 ו-3 הם ריקים מתוכן: ב-worktree חדש `.wrangler/state`
+# מתחיל ריק, הסנכרון של סעיף 1 כותב שורות **חדשות** דרך מסלול-הכתיבה, ומימוש
+# בלי מיגרציה בכלל עובר את כל השער. ראה §0 בבריף — חובה להעתיק את המצב.
+chk "שורות ימות ב-D1 לפני הסנכרון" "$(q "SELECT CASE WHEN count(*)>=53 THEN 'ok' ELSE 'MISSING-'||count(*) END v FROM messages WHERE provider='yemot'")" ok
+
 echo "--- 1. סנכרון ראשוני ---"
 curl -s -o /dev/null -m 90 -X POST -H "Authorization: Bearer $KEY" "$BASE/api/sync"; sleep 2
 
@@ -39,5 +45,16 @@ echo "--- 6. התצוגה ממירה חזרה לשעון ישראל ---"
 chk "formatServerDate מציג שעון ישראל" "$(node -e '
 const {formatServerDate}=require("./src/lib/pure/datetime.ts");
 console.log(/13:10:02/.test(formatServerDate("2026-08-16T10:10:02.000Z"))?"yes":"no")' 2>/dev/null || echo ERR)" yes
+
+# 6ב — בדיקות-**צורה** (grep), ולא כוח-אבחנה מלא: הן תופסות את הרגרסיה הממשית
+# שהסלייס מייצר — `new Date(receive_date).toLocaleString()` תלוי-TZ-של-הצופה.
+# נמדד: על `2026-08-16T10:10:02.000Z` הוא נותן 12:10:02 בברלין, 6:10:02 בניו-יורק
+# ו-10:10:02 ב-SSR של Cloudflare (UTC) — לעומת 13:10:02 היום.
+chk "Message.svelte קורא ל-formatServerDate" "$(grep -c 'formatServerDate' src/lib/components/Message.svelte)" 1
+chk "אין toLocaleString ערום על receive_date"  "$(grep -c 'receive_date).toLocaleString' src/lib/components/Message.svelte)" 0
+
+echo "--- 7. המיגרציה נכונה גם על ימי-המעבר (סינתטי — אינו נוגע ב-D1 המקומי) ---"
+chk "פרוב המיגרציה" "$(node dev/probe-utc-migration.mjs 2>/dev/null | grep -o '^PROBE_UTC: .*' || echo ERR)" \
+    "PROBE_UTC: bare=1833 mismatches=0 iso_untouched=2 idempotent=yes anchors=3/3"
 
 [ $FAIL -eq 0 ] && { echo "GATE: PASS"; exit 0; } || { echo "GATE: FAIL"; exit 1; }
