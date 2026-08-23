@@ -79,3 +79,16 @@ export function formatServerDate(
 		timeStyle: 'medium'
 	});
 }
+
+/**
+ * מנרמל חותמת לצורת האחסון היחידה: ISO-8601 ב-UTC עם `Z`.
+ * קלט שכבר נושא אזור-זמן (`Z` או `±hh:mm`) מנורמל ל-`Z` — קלט שכבר `Z`
+ * חוזר זהה, כלומר הפונקציה אידמפוטנטית.
+ * קלט שאינו ניתן לפרסינג מוחזר כמחרוזת כמות שהיא — המודול טהור ואינו רושם ללוג;
+ * הרישום הוא באחריות הקורא (ראו `yemot.ts`).
+ */
+export function toUtcIso(value: unknown, timeZone: string = DEFAULT_TIMEZONE): string {
+	const ts = parseServerDate(value, timeZone);
+	if (!Number.isFinite(ts)) return String(value ?? '');
+	return new Date(ts).toISOString();
+}

@@ -2,6 +2,9 @@ import { env } from '$env/dynamic/private';
 import type { Message } from '$lib/types';
 import type { SmsProvider } from './types';
 import { apiLogger } from '../logger';
+import { toUtcIso } from '$lib/pure/datetime';
+
+const ISO_Z_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 interface ApiResponse {
     responseStatus: string;
@@ -105,7 +108,17 @@ export class YemotProvider implements SmsProvider {
     async fetchMessages(): Promise<Message[]> {
         apiLogger.debug('Yemot: שליפת הודעות');
         const token = await getApiToken();
-        const messages = await apiClient.getMessages(token);
+        const rows = await apiClient.getMessages(token);
+        // ימות מחזירה `receive_date` **ערום** בשעון ישראל (נמדד: 53/53 השורות).
+        // האחסון אחיד ב-UTC, ולכן ההמרה כאן — בגבול שבו הפורמט הזר נכנס.
+        const messages = rows.map((m) => {
+            const receive_date = toUtcIso(m.receive_date);
+            if (!ISO_Z_RE.test(receive_date)) {
+                // לא מפילים את המשיכה בגלל שורה אחת — אבל משאירים ראיה.
+                apiLogger.warn({ receive_date: m.receive_date }, 'YEMOT_DATE_UNPARSED');
+            }
+            return { ...m, receive_date };
+        });
         apiLogger.debug({ count: messages.length }, 'Yemot: התקבלו הודעות');
         return messages;
     }

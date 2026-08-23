@@ -7,6 +7,9 @@ export class MockDB implements MessageStore {
     private nextId = 1;
 
     async getAllMessages(): Promise<StoredMessage[]> {
+        // מאז utc-timestamps כל receive_date הוא ISO-8601 UTC אחיד, ולכן
+        // localeCompare הלקסיקוגרפי כאן הוא מיון נכון — לא מקרי כמו שהיה
+        // כשהיו שני פורמטים מעורבים (ערום מימות מול ISO מזדרמה).
         return [...this.messages].sort((a, b) => b.receive_date.localeCompare(a.receive_date));
     }
 
