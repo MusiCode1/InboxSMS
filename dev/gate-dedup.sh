@@ -5,7 +5,7 @@
 # GATE_PORT2 — פורט לשרת-הדיבאג שהשער מרים ומכבה בעצמו (סעיף 5).
 # GATE_LOG   — לוג השרת הראשי. סעיף 3 קורא רק את מה שנוסף לו *במהלך הריצה הזאת*.
 set -uo pipefail
-PORT="${GATE_PORT:-5173}";   BASE="http://localhost:$PORT"
+PORT="${GATE_PORT:?חובה להגדיר GATE_PORT — 5173 הוא השרת של המשתמשת. הרץ: eval "$(dev/serve-utc.sh env)"}";   BASE="http://localhost:$PORT"
 DBGPORT="${GATE_PORT2:-5275}"; DBGBASE="http://localhost:$DBGPORT"
 LOG="${GATE_LOG:-/tmp/gate-dev.log}"
 DBGLOG=/tmp/gate-dev-debug.log

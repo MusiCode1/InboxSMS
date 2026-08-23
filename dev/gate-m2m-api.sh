@@ -18,7 +18,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 [ -f "$ROOT/.env" ] && { set -a; . "$ROOT/.env"; set +a; }
 
-PORT="${GATE_PORT:-5173}"
+PORT="${GATE_PORT:?חובה להגדיר GATE_PORT — 5173 הוא השרת של המשתמשת. הרץ: eval "$(dev/serve-utc.sh env)"}"
 BASE="http://localhost:$PORT"
 SECRET="${GATE_ZADARMA_SECRET:-${ZADARMA_SECRET:-}}"
 KEY="${GATE_API_KEY:-${API_KEY:-}}"

@@ -10,7 +10,7 @@
  *
  * מריצים: `node dev/probe-utc-migration.mjs` (משורש הריפו — צריך node_modules).
  * מדפיס שורה אחת ויוצא 0:
- *   `PROBE_UTC: bare=<n> mismatches=<n> iso_untouched=<n> idempotent=<yes|no> anchors=<k>/3`
+ *   `PROBE_UTC: bare=<n> mismatches=<n> iso_untouched=<n> idempotent=<yes|no> anchors=<k>/3 healed=<k>/3`
  * ה-base מדפיס `PROBE_UTC: ERR …` — אין `migrations/0002_*.sql` כלל.
  *
  * 🔴 `anchors` אינו כפילות של `mismatches`: `mismatches` משווה מול `parseServerDate`
