@@ -124,14 +124,24 @@ export async function ingestWebhook(args: {
 	const headers = new Headers(args.headers);
 	headers.delete('cookie');
 	headers.delete('authorization');
+	// content-length/transfer-encoding מתארות את הגוף שהמקור שלח, לא את הגוף
+	// ש-`args.body` מכיל בפועל — כשהשניים אינם תואמים undici זורק ("Request
+	// body length does not match content-length header"), ה-Worker לא רואה
+	// כלום, וההודעה נבלעת עם 200 (כלב, אימות-סוף-סלייס, ממצא 1). אלה כותרות
+	// של שכבת-ההעברה; fetch יקבע אותן מחדש נכון לפי הגוף שנשלח בפועל.
+	headers.delete('content-length');
+	headers.delete('transfer-encoding');
 	headers.set('CF-Connecting-IP', args.clientIp);
 
 	try {
-		const raw = await ingest.fetch(`${INTERNAL_BASE}/api/webhook/${args.provider}${args.search}`, {
-			method: args.method,
-			headers,
-			body: args.body ?? undefined
-		});
+		const raw = await ingest.fetch(
+			`${INTERNAL_BASE}/api/webhook/${encodeURIComponent(args.provider)}${args.search}`,
+			{
+				method: args.method,
+				headers,
+				body: args.body ?? undefined
+			}
+		);
 		// 🔴 ה-Response שחוזר מה-binding אינו מזוהה ע"י `instanceof Response` של
 		// SvelteKit ("handler should return a Response object") — realm אחר
 		// (workerd, לא Node). בונים מופע-Response מקומי מהתוכן והסטטוס.

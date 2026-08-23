@@ -1,5 +1,51 @@
 # InboxSMS - יומן פיתוח
 
+## 2026-08-23 18:20
+
+### סלייס `ingest-worker` — סבב תיקונים אחרון אחרי אימות-הסוף (`ingest-worker-calev-final.md`, GO)
+
+דוח האימות הסופי (heavy, `0ca3b4e`) חזר GO עם DoD 17/17 ואפס רגרסיות, ועם
+שני ממצאים 🟡 שנותרו בקוד המוצר — שניהם באותו קובץ (`src/lib/server/ingest/index.ts`),
+שניהם ממשפחת "בליעה שקטה" בין הפרוקסי ל-Worker:
+
+- **ממצא 1 — `content-length` מועתק לבקשה עם גוף אחר** — `ingestWebhook()`
+  העתיק את כל כותרות המקור (חוץ מ-`cookie`/`authorization`) כולל
+  `content-length`, אבל שלח את הגוף ש**הוא** קרא. כשהשניים אינם תואמים —
+  undici זורק (`Request body length does not match content-length header`),
+  ה-Worker לא רואה כלום, הלקוח מקבל 200, ו-`WEBHOOK_FORWARD_FAILED` נשאר
+  ריק — בדיוק ההיעדר שסיכון 4 מזהיר ממנו. תוקן: `headers.delete('content-length')`
+  ו-`headers.delete('transfer-encoding')` נוספו לצד `cookie`/`authorization` —
+  אלה כותרות של שכבת-ההעברה, לא של המסר; `fetch` קובע אותן מחדש נכון לפי
+  הגוף הנשלח בפועל. `content-type` לא נגע — בלעדיו `formData()` בצד ה-Worker
+  נופל (עובדה 9 בבריף).
+- **ממצא 2 — סגמנט הספק מוזרק ל-URL הפנימי בלי קידוד** — `args.provider`
+  מגיע מפוענח מ-SvelteKit (`params.provider`) ומוזרק כמות שהוא לתבנית
+  ה-URL הפנימי. נמדד: `provider='zadarma%20'` דרך Pages → 200 ונשמר ב-D1,
+  אותה בקשה ישירות ל-Worker → 404 (שני המסלולים אמורים להתנהג זהה בחלון-
+  המעבר, §3.3). `GET /api/webhook/zadarma%3fzd_echo%3dinjected` — ה-`?`
+  המפוענח הפך לשאילתה, והגוף שחזר היה `injected`. תוקן:
+  `encodeURIComponent(args.provider)` בבניית ה-URL הפנימי.
+
+**אימות (בנוסף לארבעת השערים)**: POST בלי `Content-Type` דרך Pages → 400,
+זהה למסלול הישיר ל-Worker (לפני התיקון: 200 עם בליעה). `provider='zadarma%20'`
+→ 404 בשני המסלולים (זהה). `GET .../zadarma%3fzd_echo%3dinjected` → 404,
+`Not Found` — לא `injected`. אי-רגרסיה: POST חתום multipart אמיתי (כמו
+שזדרמה שולחת) → עדיין 200 ונשמר ב-D1 (`message`/`source`/`destination`
+תואמים למה שנשלח).
+
+**Verification**: `npm run check` → 0/0 · `tsc -p workers/ingest --noEmit`
+→ exit 0 · `npm run test:unit` → 119 pass, 0 fail · `npm run build` → exit 0 ·
+`./dev/gate-ingest.sh` → PASS 27/27 · שערי-הרגרסיה בסדר המחייב: `gate-utc.sh`
+→ PASS · `gate-m2m-api.sh` → PASS · `gate-dedup.sh` → PASS (כולל §5ב). כל
+השערים הורצו פעם נוספת אחרי הבדיקות הידניות ועברו שוב. `npm run lint` —
+כשל קדם-קיים על 45 קבצים לא-קשורים (docs/config/tests ישנים), זהה לפני
+ואחרי השינוי (הושווה בדיפ); הקובץ ששונה כאן אינו ברשימה.
+
+**חריגת-רתמה שלי (לא באג מוצר)**: בבדיקת אי-הרגרסיה הראשונה השתמשתי בשמות
+שדות שגויים (`msg`/`to` במקום `text`/`caller_did`) — הבקשה נשמרה (200) אבל
+עם `message`/`destination` ריקים. תוקן בבדיקה החוזרת עם שמות השדות הנכונים
+(`src/lib/ingest/zadarma.ts:154-156`).
+
 ## 2026-08-23 17:10
 
 ### סלייס `ingest-worker` — סבב תיקונים אחרי בדיקת-שלב שנייה (`ingest-worker-calev.md`, PARTIAL)
