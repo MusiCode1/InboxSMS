@@ -16,6 +16,12 @@ echo "--- 0. תנאי-מוקדם: ב-D1 המקומי יש את שורות ימו
 # מתחיל ריק, הסנכרון של סעיף 1 כותב שורות **חדשות** דרך מסלול-הכתיבה, ומימוש
 # בלי מיגרציה בכלל עובר את כל השער. ראה §0 בבריף — חובה להעתיק את המצב.
 chk "שורות ימות ב-D1 לפני הסנכרון" "$(q "SELECT CASE WHEN count(*)>=53 THEN 'ok' ELSE 'MISSING-'||count(*) END v FROM messages WHERE provider='yemot'")" ok
+# 🔴 0ב — סעיף 0 לבדו **אינו מספיק**: ב-worktree עם D1 ריק, ההרצה הראשונה מאדימה
+# אותו אבל הסנכרון שבה כותב 53 שורות, וההרצה **השנייה** רואה 53 ועוברת — על DB
+# שהמיגרציה מעולם לא נגעה בו (אביגיל r1, ממצא 3). כאן נדרשת ראיה שהיא רצה **כאן**.
+# ⚠️ הראיה היא פנקס המיגרציות ⇒ חובה `wrangler d1 migrations apply --local`.
+# הרצה ב-`d1 execute --file` אינה רושמת בפנקס והשורה הזאת תאדים — וזה נכון.
+chk "המיגרציה 0002 רשומה בפנקס המקומי" "$(q "SELECT CASE WHEN count(*)>0 THEN 'ok' ELSE 'MISSING' END v FROM d1_migrations WHERE name LIKE '0002_%'")" ok
 
 echo "--- 1. סנכרון ראשוני ---"
 curl -s -o /dev/null -m 90 -X POST -H "Authorization: Bearer $KEY" "$BASE/api/sync"; sleep 2
@@ -50,7 +56,10 @@ console.log(/13:10:02/.test(formatServerDate("2026-08-16T10:10:02.000Z"))?"yes":
 # שהסלייס מייצר — `new Date(receive_date).toLocaleString()` תלוי-TZ-של-הצופה.
 # נמדד: על `2026-08-16T10:10:02.000Z` הוא נותן 12:10:02 בברלין, 6:10:02 בניו-יורק
 # ו-10:10:02 ב-SSR של Cloudflare (UTC) — לעומת 13:10:02 היום.
-chk "Message.svelte קורא ל-formatServerDate" "$(grep -c 'formatServerDate' src/lib/components/Message.svelte)" 1
+# ⚠️ `grep -c` סופר **שורות**, לא מופעים: בדיקה על `formatServerDate` לבדו הייתה
+# מחזירה 2 (יבוא + שימוש). לכן שתי בדיקות נפרדות וממוקדות (אביגיל r1, ממצא 2).
+chk "Message.svelte מייבא את formatServerDate" "$(grep -c 'import { formatServerDate }' src/lib/components/Message.svelte)" 1
+chk "…ומפעיל אותו על receive_date"             "$(grep -c 'formatServerDate(message.receive_date)' src/lib/components/Message.svelte)" 1
 chk "אין toLocaleString ערום על receive_date"  "$(grep -c 'receive_date).toLocaleString' src/lib/components/Message.svelte)" 0
 
 echo "--- 7. המיגרציה נכונה גם על ימי-המעבר (סינתטי — אינו נוגע ב-D1 המקומי) ---"

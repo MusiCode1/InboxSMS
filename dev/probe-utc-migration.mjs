@@ -68,6 +68,45 @@ const ANCHORS = [
 	['2025-07-15 12:00:00', '2025-07-15T09:00:00.000Z'] //  IDT, +3
 ];
 
+/**
+ * ‏מפצל קובץ-SQL ‏להצהרות. **‏לא** `sql.split(';')`: ‏נקודה-פסיק בתוך הערת `--`
+ * ‏או בתוך מחרוזת הייתה מייצרת נתח שאינו הצהרה, ‏ו-D1 ‏עונה עליו
+ * `SQL code did not contain a statement` — ‏כלומר שורת-שער אדומה על מיגרציה
+ * ‏**‏נכונה**. `wrangler` ‏עצמו מקלף הערות ‏ולכן הפער היה נשאר סמוי עד כאן
+ * (‏אביגיל r1, ‏ממצא 1).
+ */
+function splitStatements(sql) {
+	const out = [];
+	let cur = '';
+	for (let i = 0; i < sql.length; i++) {
+		const c = sql[i];
+		if (c === "'") {
+			// ‏מחרוזת: ‏מעתיקים כמות שהיא, ‏כולל `''` ‏כתו-בריחה.
+			cur += c;
+			for (i++; i < sql.length; i++) {
+				cur += sql[i];
+				if (sql[i] === "'" && sql[i + 1] !== "'") break;
+				if (sql[i] === "'") cur += sql[++i];
+			}
+			continue;
+		}
+		if (c === '-' && sql[i + 1] === '-') {
+			// ‏הערת-שורה: ‏נזרקת כולה, ‏כולל כל `;` ‏שבתוכה.
+			while (i < sql.length && sql[i] !== '\n') i++;
+			cur += '\n';
+			continue;
+		}
+		if (c === ';') {
+			if (cur.trim()) out.push(cur.trim());
+			cur = '';
+			continue;
+		}
+		cur += c;
+	}
+	if (cur.trim()) out.push(cur.trim());
+	return out;
+}
+
 async function measure(migration, parseServerDate) {
 	const mf = new Miniflare({
 		modules: true,
@@ -77,7 +116,7 @@ async function measure(migration, parseServerDate) {
 	try {
 		const db = await mf.getD1Database('DB');
 		const run = async (sql) => {
-			for (const s of sql.split(';').map((x) => x.trim()).filter(Boolean)) await db.prepare(s).run();
+			for (const s of splitStatements(sql)) await db.prepare(s).run();
 		};
 		await run(readFileSync(join(ROOT, 'migrations/0001_create_messages.sql'), 'utf8'));
 
