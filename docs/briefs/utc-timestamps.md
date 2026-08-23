@@ -877,6 +877,17 @@ export GATE_PORT=<‏הפורט שלך>
 ‏סדר הפעולות אינו קריטי בזכות שלב-הריפוי, ‏אבל **‏ככל שהפער קטן יותר, ‏פחות שורות
 ‏מיותרות נוצרות ונמחקות**:
 
+> 🔴 **‏בדיקה מקדימה — ‏אביגיל post-mortem, ‏ממצא 2.** ‏המיגרציה נופלת (‏אטומית,
+> ‏בלי נזק) ‏על שורה תואמת-`LIKE` ש-`datetime()` ‏אינו מפרסר. ‏ה-D1 ‏של הייצור
+> **‏מעולם לא נבדק** (`--remote` ‏אסור לסוכנים). ‏הרצי **‏לפני** ‏הכול:
+>
+> ```sql
+> SELECT count(*) FROM messages
+> WHERE receive_date LIKE '____-__-__ __:__:__' AND datetime(receive_date) IS NULL;
+> ```
+>
+> `0` ⇒ ‏המשיכי. ‏אחרת — ‏עצרי; ‏דרושה `AND datetime(receive_date) IS NOT NULL` ‏בשני השלבים.
+
 ```bash
 npm run build && npx wrangler pages deploy          # 1. פריסה
 npx wrangler d1 migrations apply sms-inbox-db --remote   # 2. מיד אחריה
