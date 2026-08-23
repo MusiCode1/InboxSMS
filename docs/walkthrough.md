@@ -1,5 +1,42 @@
 # InboxSMS - יומן פיתוח
 
+## 2026-08-23 13:10
+
+### סלייס `ingest-worker` — Commit 2: שלד ה-Worker, `scheduled()`, אנדפוינטים פנימיים
+
+חדשים: `workers/ingest/wrangler.jsonc` (name=`sms-inbox-ingest`,
+`triggers.crons=*/5 * * * *`, `d1_databases` — אותו `database_id` כמו Pages),
+`workers/ingest/tsconfig.json` (typecheck עצמאי, `paths.$lib` ל-`src/lib`),
+`workers/ingest/src/index.ts` — `fetch()` מטפל ב-`/internal/sync` (POST) ו-
+`/internal/numbers` (GET) מאחורי `checkApiKey` (401/503, אותה מדיניות כמו
+`apiKeyAuth.ts` ב-Pages), ומחזיר 404 לכל השאר (ה-webhook מגיע בקומיט 3).
+`scheduled()` לא בולע חריגות. כל תגובה עוברת דרך `withSource()` שמוסיפה
+`X-Ingest-Worker: sms-inbox-ingest`. `configFrom(env)` הוא המקום היחיד
+ב-Worker שנוגע ב-`env` של הספקים.
+
+**שתי מלכודות שנתפסו תוך כדי ריצה (לא חלק מהבריף — נמדדו כאן):**
+
+1. **`--env-file .env` (יחסי) לא הזריק אף משתנה ל-Worker** כש-`-c
+   workers/ingest/wrangler.jsonc` מפנה לתת-תיקייה — אותה מחלקה של באג כמו
+   `--persist-to` (עובדה 11 בבריף): הנתיב נפתר יחסית לתיקיית הקונפיג, לא ל-CWD.
+   `workers/ingest/.env` לא קיים ⇒ `/internal/numbers` החזיר 503
+   ("API_KEY is not configured"). התיקון: `--env-file "$PWD/.env"` (נתיב
+   מוחלט) — אז `/internal/numbers` החזיר 200 עם המספרים האמיתיים. הבריף
+   §0 "איך להריץ" נותן `--env-file .env` יחסי — **לתקן בהרצות הבאות**.
+2. **`grep -lc 'scheduled' … || echo 0` בשורת השער "מייצא scheduled"** — שילוב
+   `-l`+`-c` סותר: `-l` מנצח ומדפיס שם-קובץ, לא ספירה, ולכן ההשוואה ל-`1`
+   לא הייתה יכולה לעבור לעולם (גם עם `scheduled()` אמיתי בקוד). באג קדם
+   לקומיט 0 (קיים בבסיס, לא משהו שנוסף שם). תוקן ל-
+   `grep -q 'async scheduled(' … && echo yes || echo no` — נבדק שהופך ✓
+   אחרי שה-handler נכתב.
+
+**Verification**: `npx tsc -p workers/ingest/tsconfig.json --noEmit` → exit
+0 · `npm run check` → 0/0 · `npm run test:unit` → 119 pass, 0 fail ·
+`eslint`/`prettier` על `workers/ingest/` — נקי. עם Worker אמיתי (לא stub) +
+Pages: `./dev/gate-ingest.sh` → סעיפים **1, 2, 4, 8 ירוקים** (בדיוק כמו
+שהבריף חזה), 3/5/7/9 עדיין אדומים (ה-webhook טרם נכתב — קומיט 3).
+`curl /__scheduled` → `Ran scheduled event`, 200.
+
 ## 2026-08-23 12:40
 
 ### סלייס `ingest-worker` — Commit 1: חילוץ `src/lib/ingest/` (TDD, בלי שינוי התנהגות)

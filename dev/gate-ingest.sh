@@ -42,7 +42,11 @@ try:
 except Exception: print('no')" 2>/dev/null)" yes
 
 echo "--- 2. scheduled() קיים ומושך ---"
-chk "מייצא scheduled"  "$(grep -lc 'scheduled' workers/ingest/src/index.ts 2>/dev/null || echo 0)" 1
+# 🔴 תוקן: grep -lc משלב שני דגלים סותרים — -l מנצח ומדפיס את שם הקובץ,
+# לא ספירה, ולכן ההשוואה ל-1 לא יכולה לעבור לעולם (באג שקדם לקומיט 0, נתפס
+# תוך כדי קומיט 2). grep -q על החתימה המדויקת בודק נוכחות בלי תלות במספר
+# האזכורים המילוליים של "scheduled" בתגובות.
+chk "מייצא scheduled"  "$(grep -q 'async scheduled(' workers/ingest/src/index.ts 2>/dev/null && echo yes || echo no)" yes
 
 echo "--- 3. ה-webhook ב-Worker מאמת ושומר ---"
 T="ingest-gate-$$"
