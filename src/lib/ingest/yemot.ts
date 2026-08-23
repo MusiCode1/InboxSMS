@@ -11,8 +11,13 @@ import { apiLogger } from '../server/logger.ts';
 
 const ISO_Z_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
-/** קומיט 1 משמר את הערך הקיים. קומיט 5 מעלה ל-500. */
-export const YEMOT_DEFAULT_LIMIT = 100;
+/**
+ * הועלה מ-100 ל-500 בקומיט 5. מה שנמדד (עובדה 15ב): `limit=500` מתקבל
+ * ואינו נדחה ואינו מקצץ. מה שלא נמדד: התנהגות מעל 100 שורות — המאגר
+ * המקומי קטן מזה (54 היום). `limit` אינו תקרת-ספק, ו-`offset`/`page`/`from`
+ * אינם נתמכים ב-API של ימות — הם נזנחים.
+ */
+export const YEMOT_DEFAULT_LIMIT = 500;
 
 interface ApiResponse {
 	responseStatus: string;

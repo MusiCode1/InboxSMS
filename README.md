@@ -176,6 +176,36 @@ npm run db:migrate:local
 wrangler d1 migrations apply sms-inbox-db --remote
 ```
 
+## Worker הקליטה (`workers/ingest/`)
+
+מאז `ingest-worker`, קליטת ה-SMS (webhook זדרמה + משיכת ימות + `scheduled()`
+בקצב `*/5 * * * *`) רצה ב-Worker נפרד בשם `sms-inbox-ingest`, שהוא **הבעלים
+היחיד** של אישורי הספקים. Pages ממשיך להגיש את הממשק ואת ה-API לסוכנים,
+וקורא מ-D1 ישירות; לרענון חי הוא פונה ל-Worker דרך **Service Binding** פנימי
+(`env.INGEST`, בקונפיג `services` ב-`wrangler.jsonc`). עד להחלפת כתובת ה-webhook
+בממשק זדרמה, `src/routes/api/webhook/[provider]/+server.ts` נשאר פרוקסי שקוף —
+מסירה שמגיעה ל-Pages מועברת פנימה ל-Worker ונשמרת.
+
+אם ה-Worker נופל, הממשק **ממשיך להציג** מ-D1; רק הרענון החי נעצר (webhook
+מחזיר תמיד `< 500`, גם כשה-Worker מת).
+
+### הרצה מקומית — שני שרתים
+
+צריך להרים גם את `vite dev` (Pages) וגם את ה-Worker, ושניהם מתוך אותה תיקייה:
+
+```bash
+npx wrangler dev -c workers/ingest/wrangler.jsonc \
+  --persist-to "$PWD/.wrangler/state" \
+  --env-file "$PWD/.env" \
+  --test-scheduled
+```
+
+⚠️ **`--persist-to` ו-`--env-file` חייבים להיות נתיב מוחלט (`"$PWD/..."`).**
+שני הדגלים נפתרים **יחסית לתיקיית הקונפיג** (`workers/ingest/`), לא ל-CWD —
+נתיב יחסי גורם ל-Worker לכתוב ל-D1 מקומי אחר, או לעלות בלי משתני-הסביבה
+בשקט (בלי אזהרה ובלי חריגה). ראו `dev/gate-ingest.sh` להרמה מלאה עם בחירת
+פורטים.
+
 ## API לסוכנים (M2M)
 
 שלושה אנדפוינטים למכונה-מול-מכונה — סוכן אוטומטי עם מפתח API, בלי דפדפן ובלי סשן:

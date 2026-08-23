@@ -19,10 +19,13 @@ import type { Message } from '$lib/types';
  * והחלפת האילוץ מחייבת בניית-טבלה-מחדש — מחוץ ל-scope. ראו §9 ש"פ 1 בבריף.
  *
  * ⚠️ המדיניות נגזרת מה**מסלול**, לא משם-הספק: `insertMessage` = webhook = push,
- * `insertMessages` = משיכה = pull. זדרמה **רשומה** ב-`getProviders()` ולכן היא כבר
- * יושבת גם על מסלול המשיכה — עקרה רק כל עוד `fetchMessages()` מחזירה `[]`
- * (`providers/zadarma.ts`). ביום שיהיה לה API לשליפה, היא תקבל את מדיניות-המפתח
- * אוטומטית. זו ההתנהגות הרצויה; היא רשומה כאן כדי שלא תתגלה כהפתעה.
+ * `insertMessages` = משיכה = pull. מאז `ingest-worker`, `pullAll()` (ב-`src/lib/ingest/pull.ts`)
+ * מושכת **מימות בלבד** — אין לזדרמה API לשליפה, ולכן היא אינה יושבת על מסלול
+ * המשיכה כלל היום (`getProviders()` הישן, שרשם את שתי הספקיות למשיכה, נמחק
+ * בקומיט 4 של ingest-worker; רשימת-הספקים המוכרת עברה ל-`src/lib/ingest/types.ts`,
+ * לצורך ה-webhook בלבד). ביום שלזדרמה תהיה API לשליפה והיא תתווסף ל-`pullAll`,
+ * היא תקבל את מדיניות-המפתח אוטומטית — זו ההתנהגות הרצויה; היא רשומה כאן כדי
+ * שלא תתגלה כהפתעה.
  */
 export const UNIQUE_COLUMNS = ['source', 'receive_date', 'provider'] as const;
 

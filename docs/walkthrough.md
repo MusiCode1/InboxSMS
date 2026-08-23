@@ -1,5 +1,52 @@
 # InboxSMS - יומן פיתוח
 
+## 2026-08-23 15:00
+
+### סלייס `ingest-worker` — Commit 5: `limit`, תיעוד, וניקוי הערות (סיום הסלייס)
+
+- `src/lib/ingest/yemot.ts` — `YEMOT_DEFAULT_LIMIT` הועלה מ-100 ל-500. נמדד:
+  `limit=500` מתקבל ומחזיר את כל 54 השורות הקיימות; מעל 100 שורות אין ראיה —
+  המאגר המקומי קטן מזה (עובדה 15ב).
+- `src/lib/server/db/dedup.ts` — עודכנה הפסקה ⚠️ שדיברה על `getProviders()`
+  (נמחק בקומיט 4): כעת מתארת ש-`pullAll()` מושכת מימות בלבד, ושהמדיניות
+  עדיין נגזרת מה**מסלול**, לא משם-הספק.
+- `README.md` — נוספה פסקה "Worker הקליטה (`workers/ingest/`)": ארכיטקטורת
+  שני-השרתים, ומדוע `--persist-to`/`--env-file` חייבים נתיב מוחלט.
+- `.env.example` — הערה שאישורי-הספקים (`API_PASSWORD`, `YEMOT_API_KEY`,
+  `ZADARMA_KEY`/`ZADARMA_SECRET`) נצרכים ע"י ה-Worker, ובייצור מוגדרים
+  כ-`wrangler secret put` על ה-Worker (`-c workers/ingest/wrangler.jsonc`),
+  לא על Pages. `API_USERNAME` מסומן כלא-סוד (נשאר גם ב-Pages).
+- סעיף "סטיות מהתכנון" בסוף `docs/briefs/ingest-worker.md` מולא — 8 סטיות,
+  כל אחת עם מקור ועם מה שנמדד.
+
+**Verification**: `npm run check` → 0/0 · `npx tsc -p workers/ingest/tsconfig.json
+--noEmit` → exit 0 · `npm run test:unit` → 119 pass, 0 fail · `./dev/gate-ingest.sh`
+→ GATE: PASS (27/27) · `npx eslint` על הקבצים ששונו → 0 שגיאות.
+
+## 2026-08-23 14:45
+
+### סלייס `ingest-worker` — תיעוד: מלכודת-אבחון שנייה — היעלמות ה-dev registry
+
+כלב מדד (בדיקת-שלב אחרי קומיט 4, ממצא 3/עובדה 22) מלכודת שנייה, בנוסף
+ל-`--env-file` היחסי שכבר תועד למעלה — שתיהן נראות כמו באג בקוד ואינן:
+
+**רישום ה-dev registry נמחק כשסשן `wrangler dev` אחר נסגר — גם אם סשן
+אחר באותו שם עדיין חי.** התוצאה: `Pages → Worker` מחזיר 503 בזמן ששני
+התהליכים "נראים חיים" (שניהם מאזינים על הפורט שלהם). הרישום הוא קובץ
+גלובלי יחיד לפי שם (`~/.config/.wrangler/registry/<name>`, ללא pid/cwd —
+עובדה 16), ולא רשימה; סגירה של כל סשן בשם הזה מוחקת אותו, ואף סשן חי
+אחר לא נרשם-מחדש באופן יזום.
+
+- **אבחון**: `ls ~/.config/.wrangler/registry/` — אם `sms-inbox-ingest`
+  חסר, זו הסיבה (503 מ-ה-binding), לא באג בקוד הפרוקסי או ב-Worker עצמו.
+- **ריפוי**: הרמה-מחדש של ה-Worker שלך (היא זו שרושמת-מחדש).
+- **מניעה**: אל תריץ שני `wrangler dev` באותו שם במקביל — ולכן ל-Worker
+  הדיבאג ב-`gate-dedup.sh` §5ב יש `--name sms-inbox-ingest-debug` שונה
+  בכוונה.
+- כלב מדד זאת ישירות: 8 דגימות ב-64 שניות → `NO REGISTRATION` בזמן ששני
+  `wrangler dev` בשם `sms-inbox-ingest` האזינו (8801, 8802); אחרי הרמה
+  מחדש — 5/5 הצלחות.
+
 ## 2026-08-23 14:40
 
 ### סלייס `ingest-worker` — תיקון: `getPhoneNumber()` חוזרת להיות סינכרונית
