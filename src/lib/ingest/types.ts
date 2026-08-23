@@ -27,3 +27,6 @@ export interface PullResult {
 	inserted: number;
 	errors: ProviderError[];
 }
+
+/** ספקי-webhook מוכרים — ה-Worker מחזיר 404 לכל השאר (קומיט 3). */
+export const KNOWN_WEBHOOK_PROVIDERS = ['zadarma'] as const;

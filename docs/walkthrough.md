@@ -1,5 +1,27 @@
 # InboxSMS - יומן פיתוח
 
+## 2026-08-23 13:35
+
+### סלייס `ingest-worker` — Commit 3: ה-webhook ב-Worker
+
+`workers/ingest/src/index.ts` — `GET /api/webhook/:provider` (zd_echo →
+הד, אחרת OK, ספק לא מוכר → 404) ו-`POST /api/webhook/:provider`, זהה שורה
+בשורה לראוט הקיים ב-Pages: RAW מאחורי דגל → RETRYPROBE מאחורי דגל (500
+מכוון, מחוץ ל-try) → `formData()` (כישלון → 400) → echo → אימות (כישלון →
+401) → פרסור (`null` → 200) → `insertMessage` → 200. חריגה כלשהי →
+`WEBHOOK_SAVE_FAILED` עם הגוף הגולמי, ואז 200 — לעולם לא 500 חוץ
+מ-RETRYPROBE המכוון. ה-IP מגיע מ-`cf-connecting-ip` (מחליף את
+`getClientAddress()`), עם `x-forwarded-for` גובר — כמו בקוד הקיים.
+
+`src/lib/ingest/types.ts` — נוסף `KNOWN_WEBHOOK_PROVIDERS = ['zadarma']`:
+ה-Worker הוא זה שמחזיר 404 לספק לא מוכר, גם ב-GET וגם ב-POST.
+
+**Verification**: `npx tsc -p workers/ingest/tsconfig.json --noEmit` →
+exit 0 · `npm run check` → 0/0 · `npm run test:unit` → 119 pass, 0 fail ·
+עם Worker אמיתי + Pages: `./dev/gate-ingest.sh` → **סעיף 3 ירוק (4/4)**,
+5/7/9 עדיין אדומים (ה-Service Binding מ-Pages מגיע בקומיט 4) — תואם בדיוק
+לציפיית הבריף.
+
 ## 2026-08-23 13:10
 
 ### סלייס `ingest-worker` — Commit 2: שלד ה-Worker, `scheduled()`, אנדפוינטים פנימיים

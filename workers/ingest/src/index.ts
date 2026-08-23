@@ -1,12 +1,15 @@
 import { checkApiKey } from '../../../src/lib/pure/apiKey.ts';
+import { isDebugOn } from '../../../src/lib/pure/debugFlags.ts';
 import { apiLogger } from '../../../src/lib/server/logger.ts';
 import { D1MessageStore } from '../../../src/lib/server/db/d1.ts';
 import { pullAll, listNumbers } from '../../../src/lib/ingest/pull.ts';
+import { zadarmaEcho, verifyZadarma, parseZadarma } from '../../../src/lib/ingest/zadarma.ts';
+import { KNOWN_WEBHOOK_PROVIDERS } from '../../../src/lib/ingest/types.ts';
 import type { IngestConfig } from '../../../src/lib/ingest/types.ts';
 
 /**
  * Worker "sms-inbox-ingest" — הבעלים היחיד של אישורי-הספקים. `fetch()` מטפל
- * ב-webhook (קומיט 3) ובאנדפוינטים הפנימיים; `scheduled()` מושך מימות.
+ * ב-webhook ובאנדפוינטים הפנימיים; `scheduled()` מושך מימות.
  */
 
 export interface Env {
@@ -86,6 +89,128 @@ async function handleInternalNumbers(request: Request, env: Env): Promise<Respon
 	return json(result);
 }
 
+function isKnownWebhookProvider(provider: string): boolean {
+	return (KNOWN_WEBHOOK_PROVIDERS as readonly string[]).includes(provider);
+}
+
+async function handleWebhookGet(request: Request, provider: string): Promise<Response> {
+	if (!isKnownWebhookProvider(provider)) {
+		return new Response('Not Found', { status: 404 });
+	}
+	const url = new URL(request.url);
+	const zdEcho = url.searchParams.get('zd_echo');
+	if (zdEcho) {
+		apiLogger.debug({ provider }, 'webhook echo validation (GET)');
+		return new Response(zdEcho);
+	}
+	return new Response('OK');
+}
+
+/**
+ * זהה, שורה בשורה, לראוט הקיים ב-Pages (`api/webhook/[provider]/+server.ts`)
+ * — RAW מאחורי דגל → RETRYPROBE מאחורי דגל (500 מכוון, מחוץ ל-try) →
+ * formData() → echo → אימות → פרסור → insertMessage. חריגה כלשהי → 200,
+ * לעולם לא 500 מלבד ה-RETRYPROBE המכוון.
+ */
+async function handleWebhookPost(request: Request, env: Env, provider: string): Promise<Response> {
+	// 🔬 RAW — נקרא תמיד (הגוף דרוש גם למסלול-הכשל למטה), נרשם רק בדגל.
+	let rawBody = '';
+	try {
+		rawBody = await request.clone().text();
+	} catch (e) {
+		rawBody = `<לא ניתן לקרוא: ${e instanceof Error ? e.message : 'unknown'}>`;
+	}
+	const clientIp = request.headers.get('cf-connecting-ip');
+	const debugRaw = isDebugOn(env.DEBUG_WEBHOOK_RAW);
+	if (debugRaw) {
+		apiLogger.info(
+			{
+				provider,
+				method: request.method,
+				url: request.url,
+				cfRay: request.headers.get('cf-ray'),
+				clientIP: clientIp,
+				headers: Object.fromEntries(request.headers.entries()),
+				bodyLength: rawBody.length,
+				body: rawBody,
+				receivedAt: new Date().toISOString()
+			},
+			'WEBHOOK_RAW'
+		);
+	}
+
+	// 🔬 RETRYPROBE — 500 מאולץ. מחוץ ל-try במכוון: זה 500 מכוון, ואסור
+	// שה-catch יהפוך אותו ל-200. כבוי כברירת מחדל.
+	if (isDebugOn(env.DEBUG_RETRY_PROBE) && rawBody.includes('RETRYPROBE')) {
+		apiLogger.info({ cfRay: request.headers.get('cf-ray') }, 'RETRYPROBE_500');
+		return new Response('probe: forced failure', { status: 500 });
+	}
+
+	try {
+		if (!isKnownWebhookProvider(provider)) {
+			return new Response('Not Found', { status: 404 });
+		}
+
+		let form: FormData;
+		try {
+			form = await request.formData();
+		} catch {
+			apiLogger.warn(
+				{ provider, contentType: request.headers.get('content-type') },
+				'webhook: גוף הבקשה אינו form-encoded'
+			);
+			return new Response('Bad Request: expected form-encoded body', { status: 400 });
+		}
+
+		// בדיקת echo (אימות endpoint)
+		const echoResponse = zadarmaEcho(form);
+		if (echoResponse) return echoResponse;
+
+		// אימות (IP + חתימה)
+		const valid = verifyZadarma(
+			configFrom(env),
+			{
+				signature: request.headers.get('Signature'),
+				result: form.get('result')?.toString() ?? null,
+				clientIp, // ← מחליף את getClientAddress()
+				forwardedFor: request.headers.get('x-forwarded-for') // ← גובר, כמו בקוד הקיים
+			},
+			debugRaw
+		);
+		if (!valid) {
+			apiLogger.warn('webhook verification failed', { provider, clientIP: clientIp });
+			return new Response('Unauthorized', { status: 401 });
+		}
+
+		// פרסור הודעה
+		const message = parseZadarma(form, debugRaw);
+		if (!message) {
+			apiLogger.warn({ provider }, 'webhook received but no message parsed');
+			return new Response('OK');
+		}
+
+		// שמירה ל-D1
+		const store = new D1MessageStore(env.SMS_DB);
+		await store.insertMessage(message, provider);
+		apiLogger.info({ provider, source: message.source }, 'הודעת webhook נשמרה');
+
+		return new Response('OK');
+	} catch (error) {
+		// 🔴 500 מה-webhook = הודעה שאבודה לתמיד: אין retry ואין API לשליפה חוזרת.
+		// הגוף המלא נרשם בלי תלות בדגל — הוא הראיה היחידה שנשארת.
+		apiLogger.error(
+			{
+				provider,
+				error: error instanceof Error ? error.message : 'unknown',
+				body: rawBody,
+				clientIP: clientIp
+			},
+			'WEBHOOK_SAVE_FAILED'
+		);
+		return new Response('OK'); // ← לעולם לא 500
+	}
+}
+
 export default {
 	async fetch(request: Request, env: Env): Promise<Response> {
 		const url = new URL(request.url);
@@ -97,7 +222,17 @@ export default {
 			return withSource(await handleInternalNumbers(request, env));
 		}
 
-		// ה-webhook מגיע בקומיט 3.
+		const webhookMatch = url.pathname.match(/^\/api\/webhook\/([^/]+)$/);
+		if (webhookMatch) {
+			const provider = webhookMatch[1];
+			if (request.method === 'GET') {
+				return withSource(await handleWebhookGet(request, provider));
+			}
+			if (request.method === 'POST') {
+				return withSource(await handleWebhookPost(request, env, provider));
+			}
+		}
+
 		return withSource(new Response('Not Found', { status: 404 }));
 	},
 
