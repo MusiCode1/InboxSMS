@@ -54,13 +54,14 @@ export async function refreshMessages(): Promise<Message[]> {
 }
 
 /**
- * 🔴 אינה קוראת יותר ל-`env.API_USERNAME` ישירות — מגיעה מ-`ingestNumbers()`
- * (הצד היחיד שנוגע באישורי-הספקים). כישלון ⇒ `undefined` ⇒ הדף מציג בלי
- * המספר. `env.API_USERNAME` **לא** עובר ל-Worker כ"אישור" — הוא רק
- * מספר-הטלפון של החשבון, מוצג ממילא בממשק (§9 ש"פ 8 בבריף).
+ * נשארת סינכרונית וקוראת `env.API_USERNAME` ישירות — **לא** דרך `ingestNumbers()`.
+ * `data.phoneNumber` אינו נצרך באף קובץ `.svelte`, ו-`API_USERNAME` אינו סוד
+ * (מספר-הטלפון של החשבון, מוצג ממילא). מעבר ל-`ingestNumbers()` היה מכפיל כל
+ * טעינת-דף מאומתת מקריאה אחת לשתיים ל-API החי של זדרמה — בלי תועלת נראית
+ * (כלב, בדיקת-שלב אחרי קומיט 4, ממצא 4; §9 ש"פ 8 בבריף).
  */
-export async function getPhoneNumber(): Promise<string | undefined> {
-	return (await ingestNumbers()).phoneNumber;
+export function getPhoneNumber(): string | undefined {
+	return env.API_USERNAME;
 }
 
 export async function getAvailablePhoneNumbers(): Promise<string[]> {

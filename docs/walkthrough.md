@@ -1,5 +1,27 @@
 # InboxSMS - יומן פיתוח
 
+## 2026-08-23 14:40
+
+### סלייס `ingest-worker` — תיקון: `getPhoneNumber()` חוזרת להיות סינכרונית
+
+כלב (בדיקת-שלב אחרי קומיט 4, ממצא 4) מדד: `ingestNumbers()` קורא ל-API
+החי של זדרמה, ולכן המעבר של `getPhoneNumber()` דרך ה-binding הכפיל כל
+טעינת-דף מאומתת מקריאה אחת לשתיים. `data.phoneNumber` אינו נצרך באף קובץ
+`.svelte`, ו-`API_USERNAME` אינו סוד (מספר-הטלפון של החשבון, מוצג ממילא).
+זו הייתה סתירה בבריף עצמו — §9 ש"פ 8, סיכון 9 וטבלת r1 אמרו "לא לגעת",
+והסעיף המבצעי (§4 קומיט 4) אמר "מגיע מ-`ingestNumbers()`"; הבריף תוקן.
+
+**שונו**: `src/lib/server/sms-service.ts` — `getPhoneNumber()` חזרה
+להיות `export function` **סינכרונית** שקוראת `env.API_USERNAME` ישירות
+(לא דרך `ingestNumbers()`). `src/routes/+page.server.ts` — שתי הקריאות
+ל-`getPhoneNumber()` חזרו inline, בלי `await`, ומחוץ ל-`Promise.all`
+ולענף ה-`catch`. `getAvailablePhoneNumbers()` **נשארה** דרך ה-binding —
+היא זו שבאמת פונה לספקים.
+
+**Verification**: `npm run check` → 0 errors, 0 warnings · `npm run
+test:unit` → 119 pass, 0 fail · `./dev/gate-ingest.sh` → GATE: PASS (27/27,
+ללא שינוי) · `npx prettier --check` על שני הקבצים ירוק.
+
 ## 2026-08-23 14:20
 
 ### סלייס `ingest-worker` — Commit 4: Service Binding מ-Pages + תאימות-אחורה

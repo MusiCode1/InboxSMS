@@ -117,7 +117,7 @@ echo "GATE_PORT=$GATE_PORT GATE_WORKER_PORT=$GATE_WORKER_PORT"
 eval "$(fnm env --shell bash)"; fnm use 22
 CI=1 npx wrangler dev -c workers/ingest/wrangler.jsonc \
   --persist-to "$PWD/.wrangler/state" \
-  --env-file .env \
+  --env-file "$PWD/.env" \
   --port "$GATE_WORKER_PORT" --inspector-port "$((GATE_WORKER_PORT+1000))" \
   --test-scheduled > "/tmp/ingest-worker-$GATE_WORKER_PORT.log" 2>&1 &
 for i in $(seq 1 60); do ss -ltnH "sport = :$GATE_WORKER_PORT" | grep -q . && break; sleep 1; done
@@ -141,7 +141,18 @@ for PP in "$GATE_PORT" "$GATE_WORKER_PORT"; do ss -ltnH "sport = :$PP" | grep -q
 
 > ✅ **‏סדר ההרמה אינו משנה** — ‏פרוקסי-הפלטפורמה של Pages קולט Worker שעלה
 > **‏אחריו**, ‏בלי restart, ‏ו-reload של ה-Worker אינו שובר את ה-binding (‏עובדה 6).
-> ‏אם בכל זאת קיבלת 503 ‏מה-binding — ‏ודא קודם שה-Worker חי, ‏רק אז הרם מחדש את vite.
+>
+> 🔴 **‏שתי מלכודות-אבחון ‏שכבר עלו בפועל — ‏שתיהן נראות כמו באג בקוד ‏ואינן:**
+>
+> 1. **`--env-file` ‏יחסי ⇒ ‏Worker בלי סודות, ‏בשקט** (‏עובדה 21). ‏הסימפטום:
+>    `POST חתום → 401`, `/internal/* → 503`. **‏האבחון בן השנייה** — ‏בלוג ההרמה,
+>    ‏בלוק `Your Worker has access to the following bindings:` ‏חייב למנות
+>    ‏את משתני הסביבה, ‏לא רק את `env.SMS_DB`. ‏אין שם משתנים ⇒ ‏הנתיב שגוי.
+> 2. **‏רישום ה-dev registry ‏נעלם ⇒ 503 ‏מה-binding ‏בזמן שהכול "‏חי"** (‏עובדה 22).
+>    ‏קורה כשסשן `wrangler dev` ‏אחר **‏באותו שם** ‏נסגר ‏ומוחק את הקובץ המשותף.
+>    ‏אבחון: `ls ~/.config/.wrangler/registry/` — ‏חייב להכיל `sms-inbox-ingest`.
+>    ‏ריפוי: ‏הרם מחדש את ה-Worker שלך. ‏מניעה: ‏אל תריץ שני Workers באותו שם
+>    ‏במקביל (‏ל-Worker של הדיבאג ב-`gate-dedup.sh` ‏יש `--name` ‏אחר בדיוק בגלל זה).
 
 | ‏מה | ‏פקודה | ‏בסיס נמדד |
 |---|---|---|
@@ -202,6 +213,8 @@ for PP in "$GATE_PORT" "$GATE_WORKER_PORT"; do ss -ltnH "sport = :$PP" | grep -q
 | 17 | **‏בסיס השער: 10 ‏אדומות, 2 ‏ירוקות.** ‏השתיים: `/api/messages` → 200 ‏ובלי מפתח → 401 | `GATE_PORT=5277 GATE_WORKER_PORT=8803 ./dev/gate-ingest.sh` ‏עם vite dev **‏שלי** ‏על 5277 ‏ובלי Worker על 8803 → `GATE: FAIL` ‏עם בדיוק 10 ✗ |
 | 18 | ‏בסיסים ירוקים: `npm run check` → `0 errors and 0 warnings` · `npm run test:unit` → `101 pass, 0 fail` · `npm run build` → `✓ built`, exit 0 — **‏גם תחת 22.23.2 ‏וגם תחת 25.9.0**, **‏וגם כש-`services` ‏מוסף ל-`wrangler.jsonc`** | ‏שלוש הפקודות. ‏ל-build: `services` ‏הוסף זמנית → `✓ built in 7.32s` (‏Node 22), ‏ואז `wrangler.jsonc` ‏שוחזר ‏ו-`git status` ‏נקי; ‏ובנפרד תחת 25.9.0 → `✓ built in 5.46s`. ⚠️ ‏זו **‏הפרכה** ‏של הטענה "‏הבנייה דורשת Node 22" |
 | 19 | ‏ב-Pages ‏המיוצר, `getClientAddress()` **‏הוא** `cf-connecting-ip`; ‏ב-`vite dev` ‏הוא `req.socket.remoteAddress` | `grep -n "getClientAddress" -A4 node_modules/@sveltejs/adapter-cloudflare/files/worker.js` → `req.headers.get("cf-connecting-ip")` · ‏ו-`…/kit/src/exports/vite/dev/index.js:522` |
+| 21 | 🔴 **`--env-file` ‏נפתר גם הוא ‏יחסית לתיקיית הקונפיג, ‏והכישלון שקט.** `--env-file .env` ‏מתוך שורש ה-worktree ⇒ ‏אפס משתני-סביבה, ‏בלי אזהרה ‏ובלי חריגה — ‏רק Worker בלי סודות ‏ושער שנראה כאילו הקוד שבור (8 ‏שורות אדומות, ‏ובהן `POST חתום → 401`). ‏עם `"$PWD/.env"` → `Using secrets defined in .env`, 14 ‏משתנים. **‏אותו שורש כמו עובדה 11** | ‏כלב, ‏בדיקת-שלב אחרי קומיט 4: ‏שתי הרמות של אותו Worker, ‏עם נתיב יחסי ‏ועם מוחלט, ‏והשוואת בלוק ה-bindings בלוג |
+| 22 | **‏רישום ה-dev registry ‏נמחק כשסשן `wrangler dev` ‏נסגר — ‏גם אם סשן אחר באותו שם עדיין חי.** ‏התוצאה: `Pages → Worker` ‏מחזיר 503 ‏בזמן ששני התהליכים "‏נראים חיים" | ‏כלב: 8 ‏דגימות ב-64 ‏שניות → `NO REGISTRATION`, ‏בזמן ששני `wrangler dev` ‏בשם `sms-inbox-ingest` ‏האזינו (8801, 8802). ‏אחרי הרמה מחדש — 5/5 ‏הצלחות |
 | 20 | ‏בקוד הקיים, `verifyWebhook` **‏מאשר** ‏בקשה **‏בלי** ‏כותרת `Signature` — ‏הבדיקה עטופה ב-`if (result && signature)`. ‏זו התנהגות קיימת, ‏לא באג שנפתח כאן | `src/lib/server/providers/zadarma.ts` — ‏עוגן: `if (result && signature) {` |
 
 > **‏מה שאינו בטבלה ואינו נטען**: ‏שום דבר על **‏ייצור**. ‏הפריסה, ‏ה-routes ‏הציבוריים
@@ -237,7 +250,7 @@ for PP in "$GATE_PORT" "$GATE_WORKER_PORT"; do ss -ltnH "sport = :$PP" | grep -q
 GATE: FAIL
 ```
 
-‏אחרי **‏קומיט 0** ‏השער יגדל ל-**28 ‏שורות**, ‏והבסיס יהיה **22 ‏אדומות מול 6 ‏ירוקות**
+‏אחרי **‏קומיט 0** ‏השער יגדל ל-**27 ‏שורות**, ‏והבסיס יהיה **21 ‏אדומות מול 6 ‏ירוקות**
 — **‏נמדד**, ‏לא הוערך (‏ראה את טבלת-ההגנה בקומיט 0). ‏שלוש מששת הירוקות הן
 ‏שורות **‏אי-רגרסיה** ‏שאמורות להיות ירוקות תמיד; ‏זו נקודת-ההתחלה הנכונה.
 
@@ -451,9 +464,10 @@ rm -f "$HF"
 
 **Verification** (‏נמדד, ‏לא הוערך):
 ```bash
-./dev/gate-ingest.sh    # GATE: FAIL — 28 שורות: 22 ✗ מול 6 ✓
+./dev/gate-ingest.sh    # GATE: FAIL — 27 שורות: 21 ✗ מול 6 ✓
 ```
-‏פירוק: 12 ‏השורות הקיימות (10✗/2✓) + 16 ‏חדשות (12✗/4✓).
+‏פירוק: 12 ‏השורות הקיימות (10✗/2✓) + **15** ‏חדשות (11✗/4✓). ‏שורת `services`
+‏כבר קיימת בשער ‏ונספרת ‏בקיימות — ‏לכן 27 ‏ולא 28 (‏כלב, ‏בדיקת-שלב, ‏ממצא 5).
 ‏ובנוסף: ‏הרצה **‏בלי** `GATE_PORT` → `exit 1` ‏מיידי; ‏הרצה על פורט בלי שרת → `GATE: ABORT`.
 
 ### ‏קומיט 1 — ‏חילוץ `src/lib/ingest/` (approach: tdd · **‏בלי שינוי התנהגות**)
@@ -759,8 +773,16 @@ export async function ingestWebhook(args: {
 - `src/lib/server/sms-service.ts`:
   - `pullProviders()` — ‏גוף חדש: `return ingestSync();` (‏החתימה ‏והטיפוס **‏זהים**).
   - `getAvailablePhoneNumbers()` — `(await ingestNumbers()).numbers`.
-  - `getPhoneNumber()` — ‏אינו קורא יותר ל-`env.API_USERNAME`; ‏מגיע מ-`ingestNumbers()`.
-    ‏מי שמשתמש בו: `+page.server.ts` (‏שתי קריאות). ‏כישלון ⇒ `undefined` ⇒ ‏הדף מציג בלי המספר.
+  - `getPhoneNumber()` — 🔴 **‏אינו משתנה.** ‏נשאר `env.API_USERNAME`, ‏סינכרוני.
+    > ⚠️ **‏הבריף סתר את עצמו כאן ‏עד 23/08 ‏אחה"צ, ‏וזו שגיאה שלי (‏מרדכי), ‏לא של אליעזר.**
+    > ‏שלושה מקומות (‏טבלת r1, ‏סיכון 9, ‏ש"פ 8) ‏אמרו "‏לא לגעת", ‏והשורה הזאת — ‏שהיא
+    > ‏הסעיף **‏המבצעי** — ‏עדיין אמרה "‏מגיע מ-`ingestNumbers()`". ‏אליעזר ציית לסעיף המבצעי,
+    > ‏וזו הייתה הבחירה הסבירה. ‏תוקן. ‏הנימוקים, ‏כולם מדודים:
+    > (‏א) ‏הפונקציה **‏סינכרונית** ‏ונקראת inline ב-`+page.server.ts`; ‏המעבר הופך אותה ל-`Promise`.
+    > (‏ב) `data.phoneNumber` **‏אינו נצרך באף `.svelte`** ⇒ ‏אפס תועלת נראית.
+    > (‏ג) ‏המחיר אמיתי: `ingestNumbers()` **‏קורא ל-API ‏החי של זדרמה**, ‏ולכן כל טעינת-דף
+    >     ‏מאומתת עולה מקריאה אחת לשתיים (‏כלב, ‏בדיקת-שלב, ‏ממצא 4).
+    > (‏ד) `API_USERNAME` ‏אינו סוד — ‏הוא מספר-הטלפון של החשבון, ‏מוצג ממילא.
   - ‏מוחקים את היבוא של `getProviders`/`fetchDirectNumbers`.
 - `src/routes/api/webhook/[provider]/+server.ts` — ‏הופך ל**‏פרוקסי**:
   - `GET` — ‏מעביר עם ה-query (‏שומר על `zd_echo`).
@@ -827,11 +849,11 @@ grep -rnE "server/providers|from '\./providers|from '\.\./providers" src/ ; echo
 | 2 | typecheck ‏של ה-Worker | `npx tsc -p workers/ingest/tsconfig.json --noEmit` → exit 0 |
 | 3 | ‏יוניט | `npm run test:unit` → `0 fail`, ‏ולפחות **101** ‏עוברים (‏בסיס) + ‏החדשים |
 | 4 | build | `eval "$(fnm env --shell bash)"; fnm use 22; npm run build` → `✓ built`, exit 0 |
-| 5 | **‏שער הסלייס** | `./dev/gate-ingest.sh` → `GATE: PASS` (‏כל **28** ‏השורות). ⚠️ ‏השער **‏מוחק 5 ‏שורות ימות** ‏ומסתמך על הסנכרון שבתוכו כדי להחזירן |
+| 5 | **‏שער הסלייס** | `./dev/gate-ingest.sh` → `GATE: PASS` (‏כל **27** ‏השורות). ⚠️ ‏השער **‏מוחק 5 ‏שורות ימות** ‏ומסתמך על הסנכרון שבתוכו כדי להחזירן |
 | 6 | ‏רגרסיה — utc | `./dev/gate-utc.sh` → `GATE: PASS`. **‏להריץ לפני 7 ‏ו-8** |
 | 7 | ‏רגרסיה — M2M API | `./dev/gate-m2m-api.sh` → `PASS`. ⚠️ ‏משאיר שורת-ימות ערומה |
 | 8 | ‏רגרסיה — dedup | `GATE_LOG=/tmp/ingest-dev-$GATE_PORT.log GATE_PORT2=<‏פנוי> GATE_PORT3=<‏פנוי> ./dev/gate-dedup.sh` → `PASS`. ⚠️ ‏עושה `DROP TABLE` — **‏אחרון** |
-| 9 | ‏שחזור המצב אחרי 7-8 | `rm -rf .wrangler/state && cp -r ../../.wrangler/state .wrangler/state` ‏ואז DoD 6 ‏שוב → `PASS` |
+| 9 | ‏שחזור המצב אחרי 7-8 | `rm -rf .wrangler/state && cp -r ../../.wrangler/state .wrangler/state`, **‏ואז הרם מחדש את שני שרתי הפיתוח**, ‏ואז DoD 6 ‏שוב → `PASS`. 🔴 **‏ההרמה-מחדש אינה אופציונלית**: ‏החלפת `.wrangler/state` ‏תחת `vite dev` ‏חי שוברת לו את ה-D1 — `SQLITE_CANTOPEN` ‏ו-`/api/messages` → **500** ‏עד restart. ‏נמדד (‏כלב, ‏בדיקת-שלב, ‏ממצא 3): ‏מי שלא יידע יחשוב ששבר את ה-API |
 | 10 | **‏ה-Worker נופל — ‏הממשק חי** | ‏הרוג את ה-Worker (‏רק ה-PID ‏שלך), ‏ואז שלוש בדיקות: (‏א) `curl -X POST -H "Authorization: Bearer $KEY" "$BASE/api/sync"` → **200** ‏ו-`errors` **‏אינו ריק**; (‏ב) `curl -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $KEY" "$BASE/api/messages"` → **200**; (‏ג) `curl -o /dev/null -w '%{http_code}' "$BASE/"` → **200**. ‏ואז הרם מחדש. 🔴 **‏את `errors` ‏בודקים ב-`/api/sync` ‏ולא ב-`/api/messages`**: ‏האחרון עובר דרך `syncThrottled`, ‏ובתוך חלון החנק (‏ברירת מחדל 5 ‏שניות; `REFRESH_THROTTLE_SEC` ‏אינו ב-`.env`) ‏הוא מחזיר `errors: []` **‏בלי למשוך בכלל** — ‏נמדד, ‏אביגיל r1 ‏ממצא 4 |
 | 11 | **‏ה-webhook לא מחזיר 500 ‏גם כשה-Worker מת** | ‏באותו מצב: `curl -o /dev/null -w '%{http_code}' -X POST -F "event=SMS" "$BASE/api/webhook/zadarma"` → ‏**‏לא** 5xx (‏פקודת-המשימה §3.2) |
 | 12 | ‏ה-cron מושך באמת | ‏עם Worker חי: `curl "$W/__scheduled"` → 200, ‏ובלוג ‏שלו `{"inserted":…,"errors":[]}` |
@@ -851,7 +873,7 @@ grep -rnE "server/providers|from '\./providers|from '\.\./providers" src/ ; echo
 | # | ‏סיכון | ‏מקור | ‏מיטיגציה |
 |---|---|---|---|
 | 1 | **‏ה-Worker כותב ל-D1 ‏אחר** ‏ואף אחד לא שם לב | ‏עובדה 11 | `--persist-to "$PWD/.wrangler/state"` ‏ב-§0; ‏ושורת-השער «‏ההודעה נכתבה ל-D1 ‏דרך ה-binding» ‏נופלת בדיוק במצב הזה |
-| 2 | **‏חטיפת שם ב-dev registry**: `wrangler dev` ‏אחר בשם `sms-inbox-ingest` (‏צ'קאאוט אחר, ‏סוכן אחר) ‏יקבל את הקריאות של ה-binding | ‏עובדה 16 (‏אין pid/cwd ‏ברישום) | ‏השורה «‏נכתבה ל-D1» ‏היא הבדיקה: ‏Worker זר כותב ל-D1 ‏זר ⇒ ‏אדום. ‏ובנוסף `ls ~/.config/.wrangler/registry/` ‏לפני ההרצה |
+| 2 | **‏התנגשות שם ב-dev registry**: `wrangler dev` ‏אחר בשם `sms-inbox-ingest` ‏חוטף את הקריאות; **‏וכשהוא נסגר הוא מוחק את הרישום ‏ואיש אינו נרשם מחדש** ⇒ 503 ‏קבוע ‏בזמן ששני התהליכים חיים | ‏עובדות 16 ‏ו-22 — ‏השני **‏נמדד בפועל ‏במהלך הסלייס הזה** ‏והאדים שער שלם | ‏השורה «‏נכתבה ל-D1» ‏תופסת Worker זר (‏הוא כותב ל-D1 ‏זר). ‏להיעלמות-הרישום: `ls ~/.config/.wrangler/registry/` ‏לפני ההרצה, ‏והרמה-מחדש כריפוי |
 | 3 | **‏הודעה אבודה בחלון-המעבר** | ‏פקודת-המשימה §3.3 | ‏הראוט ב-Pages נשאר ‏ומעביר; ‏ארבע שורות-שער (§5 ‏החדש) ‏מוכיחות שהמסלול הישן חי |
 | 4 | **‏אישורים הוסרו מ-Pages ‏ו-Worker נופל ⇒ ‏מסירה שמגיעה ל-Pages ‏אבודה** | ‏נגזרת ישירה של §2 ‏בפקודת-המשימה | ‏מודע ‏ומקובל: ‏זה **‏אותו חלון** ‏שבו גם המסלול הישיר ל-Worker היה נכשל. ‏מה שכן נדרש: ‏לוג `WEBHOOK_FORWARD_FAILED` **‏עם הגוף הגולמי** — ‏הראיה היחידה שנשארת. ‏מתועד ב-`docs/decisions` |
 | 5 | **`INGEST.fetch(request)` ‏ייכתב לפי התיעוד** ‏וייפול רק ב-dev | ‏עובדה 7 | ‏נאסר מפורשות בקומיט 4; ‏השער תופס |

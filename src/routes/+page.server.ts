@@ -27,11 +27,11 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
 	}
 
 	try {
-		const [messages, phoneNumbers, phoneNumber] = await Promise.all([
+		const [messages, phoneNumbers] = await Promise.all([
 			refreshMessages(),
-			getAvailablePhoneNumbers(),
-			getPhoneNumber()
+			getAvailablePhoneNumbers()
 		]);
+		const phoneNumber = getPhoneNumber();
 		const grouped = groupMessagesByPhone(messages, phoneNumbers);
 		return { grouped, phoneNumbers, authenticated: true, phoneNumber };
 	} catch (error) {
@@ -43,7 +43,7 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
 			grouped: {},
 			phoneNumbers: [],
 			authenticated: false,
-			phoneNumber: await getPhoneNumber()
+			phoneNumber: getPhoneNumber()
 		};
 	}
 };
