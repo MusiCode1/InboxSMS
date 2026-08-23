@@ -1,5 +1,68 @@
 # InboxSMS - יומן פיתוח
 
+## 2026-08-23 14:20
+
+### סלייס `ingest-worker` — Commit 4: Service Binding מ-Pages + תאימות-אחורה
+
+זהו הקומיט שמחליף את מסלול-הכתיבה של Pages — כלב-heavy (בדיקת-שלב) רץ אחריו.
+
+**חדשים**: `src/lib/server/ingest/index.ts` — צד Pages של ה-binding, אותה
+תבנית כמו `initDB`/`initKV`. `initIngest`/`getIngest` (singleton, לא זורק —
+אין binding ⇒ אזהרה + רענון חי מנוטרל, הממשק ממשיך להציג מ-D1).
+`ingestSync`/`ingestNumbers`/`ingestWebhook` — אף אחת לא זורקת, כישלון =
+ערך-נפילה + לוג. `ingestWebhook` תמיד `fetch(url, init)` (לא `fetch(request)`
+— עובדה 7), ומעביר `CF-Connecting-IP` מ-`getClientAddress()`.
+
+**שונו**: `wrangler.jsonc` (+`services`), `src/app.d.ts` (+`Platform.env.INGEST`),
+`src/hooks.server.ts` (+`initIngest`), `sms-service.ts` (`pullProviders` →
+`return ingestSync()`; `getAvailablePhoneNumbers`/`getPhoneNumber` → דרך
+`ingestNumbers()`; `getPhoneNumber` הפכה **אסינכרונית**), `+page.server.ts`
+(שתי הקריאות ל-`getPhoneNumber()` מקבלות `await`), `api/webhook/[provider]/+server.ts`
+הפך לפרוקסי שקוף (סטטוס-Worker `< 500` מועבר כמות שהוא, אחרת 200 + לוג
+`WEBHOOK_FORWARD_FAILED` עם הגוף הגולמי — לעולם לא 500).
+
+**נמחקו**: `src/lib/server/providers/{index,types,yemot,zadarma}.ts` —
+הדפוס הרחב (`grep -rnE "server/providers|from '\./providers|from '\.\./providers"`)
+מאמת שלא נותרו יבואים, כולל שני היבואים היחסיים ב-`sms-service.ts` שדפוס-grep
+צר היה מחמיץ (אביגיל r1, ממצא 3).
+
+**`dev/gate-dedup.sh` §5ב — חדש**: `ZADARMA_PROBE_SIG`/`ZADARMA_PROBE_PAYLOAD`
+כבר לא נכתבים בלוג של Pages (הקוד עבר ל-Worker). מרים Worker-דיבאג בשם
+*אחר* (`--name sms-inbox-ingest-debug --var DEBUG_WEBHOOK_RAW:1`, פורט
+`GATE_PORT3`) כדי לא לחטוף את רישום ה-dev-registry הגלובלי של ה-Worker
+האמיתי (עובדה 16); שולח webhook חתום ישירות אליו ובודק את הלוג שלו. שתי
+השורות `WEBHOOK_RAW`/`RETRYPROBE→500` נשארות בדיוק כמו היום — נשארות
+בפרוקסי. נוספה `killtree()` — עץ-תהליכים שלם, לא רק ה-PID שמאזין לפורט.
+
+**באג שנתפס תוך כדי (לא בקוד היישום — בגשר בין realms)**: `Response` שחוזר
+מ-`ingest.fetch()` (ה-binding) אינו עובר `instanceof Response` בצד SvelteKit
+dev (`workerd` מול Node — שני realms). השגיאה: `"handler should return a
+Response object"`, 500 ל-לקוח, **אף שהכתיבה ל-D1 כבר הצליחה** (הראיה: שורת
+"נכתבה ל-D1" נשארה ירוקה כל הזמן — רק בניית ה-Response ל-SvelteKit נכשלה).
+תוקן ב-`ingestWebhook()`: `await raw.arrayBuffer()` ואז `new Response(...)`
+מקומי עם הסטטוס/כותרות/גוף המקוריים.
+
+**מלכודת-תשתית שנתפסה תוך כדי בדיקת-חוסן (DoD 10)**: `wrangler dev` מרים
+**שני** תהליכי `workerd` נפרדים — אחד מאזין ל-`--port` הפומבי, ושני
+("entrypoint" פנימי, פורט אקראי) שהוא זה שה-Service Binding **באמת** מדבר
+איתו דרך ה-dev-registry (עובדה 16: הרישום גלובלי לפי שם, לא לפי פורט). הריגת
+רק ה-PID שמאזין ל-`--port` **לא** מפילה את ה-binding בפועל — נדרש להרוג את
+כל עץ-התהליכים (`npx wrangler dev` ↓ `sh` ↓ `node` ↓ `node cli.js` ↓
+`{esbuild, workerd×2}`). בדיקה ראשונה נתנה false-negative (`errors: []` למרות
+שה-Worker "מת"); אחרי הריגת העץ המלא — `errors:[{"provider":"ingest","message":"status 503"}]`,
+כצפוי. ניקוי אגרסיבי-מדי בדרך גם הרג בטעות תהליך `workerd` פנימי
+**של Pages עצמו** (KV/D1 של `getPlatformProxy`) שלא היה קשור ל-ingest Worker
+כלל — `/api/messages` קרס ל-500 עם `ECONNREFUSED`. תוקן ע"י זיהוי עץ-התהליכים
+המדויק (שרשרת `--ppid`) לפני הריגה, ולא סינון-מחרוזת רחב על `workerd`/`wrangler`.
+
+**Verification**: `npm run check` → 0/0 · `npx tsc -p workers/ingest/tsconfig.json
+--noEmit` → exit 0 · `npm run test:unit` → 119 pass, 0 fail · `npm run build`
+עם `services` ב-`wrangler.jsonc` → `✓ built`, exit 0 · `./dev/gate-ingest.sh`
+→ **GATE: PASS (כל 27 השורות)** · DoD 10 (Worker מת, ניתוח-עץ נכון): `/api/sync`
+→ `errors` לא ריק · `/api/messages` → 200 · `/` → 200 · DoD 11 (webhook עם
+Worker מת) → 200, לא 5xx · DoD 12 (cron): `curl /__scheduled` → 200, לוג
+`SCHEDULED_PULL {"inserted":0,"errors":[]}`.
+
 ## 2026-08-23 13:35
 
 ### סלייס `ingest-worker` — Commit 3: ה-webhook ב-Worker

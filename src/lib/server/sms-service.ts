@@ -2,8 +2,7 @@ import { env } from '$env/dynamic/private';
 import { createSession, deleteSession } from './session';
 import { apiLogger, authLogger } from './logger';
 import { getDB } from './db';
-import { getProviders } from './providers';
-import { fetchDirectNumbers } from './providers/zadarma';
+import { ingestSync, ingestNumbers } from './ingest';
 import { formatPhone } from '$lib/utils/phone';
 import type { Message } from '$lib/types';
 import type { ProviderError, PullResult } from '$lib/ingest/types';
@@ -37,30 +36,14 @@ export async function logoutClient(sessionId: string): Promise<void> {
 	authLogger.info({ sessionId }, 'התנתקות הושלמה');
 }
 
-/** משיכה מכל הספקים ושמירה ל-D1. שגיאת ספק אינה מפילה את השאר — היא מוחזרת. */
+/**
+ * משיכה מכל הספקים ושמירה ל-D1. שגיאת ספק אינה מפילה את השאר — היא מוחזרת.
+ *
+ * החתימה והטיפוס זהים להיום; המימוש עבר ל-Worker דרך ה-Service Binding
+ * (`ingestSync`) — קומיט 4 של ingest-worker.
+ */
 export async function pullProviders(): Promise<PullResult> {
-	const db = getDB();
-	const errors: ProviderError[] = [];
-	let inserted = 0;
-	for (const provider of getProviders()) {
-		try {
-			const messages = await provider.fetchMessages();
-			if (messages.length > 0) {
-				const n = await db.insertMessages(messages, provider.name);
-				inserted += n;
-				// 🔴 שם השדה בלוג נשאר `inserted` והערך נשאר **פר-ספק** — זהה להיום.
-				apiLogger.debug(
-					{ provider: provider.name, fetched: messages.length, inserted: n },
-					'סנכרון הודעות'
-				);
-			}
-		} catch (error) {
-			const message = error instanceof Error ? error.message : 'unknown';
-			apiLogger.error({ provider: provider.name, error: message }, 'שגיאה בשליפת הודעות מפרוביידר');
-			errors.push({ provider: provider.name, message });
-		}
-	}
-	return { inserted, errors };
+	return ingestSync();
 }
 
 export async function refreshMessages(): Promise<Message[]> {
@@ -70,25 +53,18 @@ export async function refreshMessages(): Promise<Message[]> {
 	return allMessages;
 }
 
-export function getPhoneNumber(): string | undefined {
-	return env.API_USERNAME;
+/**
+ * 🔴 אינה קוראת יותר ל-`env.API_USERNAME` ישירות — מגיעה מ-`ingestNumbers()`
+ * (הצד היחיד שנוגע באישורי-הספקים). כישלון ⇒ `undefined` ⇒ הדף מציג בלי
+ * המספר. `env.API_USERNAME` **לא** עובר ל-Worker כ"אישור" — הוא רק
+ * מספר-הטלפון של החשבון, מוצג ממילא בממשק (§9 ש"פ 8 בבריף).
+ */
+export async function getPhoneNumber(): Promise<string | undefined> {
+	return (await ingestNumbers()).phoneNumber;
 }
 
 export async function getAvailablePhoneNumbers(): Promise<string[]> {
-	const phones: string[] = [];
-
-	// מספר ימות
-	const yemotPhone = env.API_USERNAME;
-	if (yemotPhone) phones.push(formatPhone(yemotPhone));
-
-	// מספרי זדרמה
-	const zadarmaNumbers = await fetchDirectNumbers();
-	for (const num of zadarmaNumbers) {
-		const formatted = formatPhone(num);
-		if (!phones.includes(formatted)) phones.push(formatted);
-	}
-
-	return phones;
+	return (await ingestNumbers()).numbers;
 }
 
 /**

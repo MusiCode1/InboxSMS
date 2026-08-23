@@ -15,6 +15,7 @@ declare global {
 			env?: {
 				SMS_INBOX?: KVNamespace;
 				SMS_DB?: D1Database;
+				INGEST?: { fetch(input: string, init?: RequestInit): Promise<Response> };
 			};
 		}
 	}

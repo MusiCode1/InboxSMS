@@ -31,6 +31,9 @@ yn(){ case "$1" in ERR) echo ERR;; 0) echo no;; *) echo yes;; esac; }
 # מריץ את בדיקת-החיווט מול D1 אמיתי (miniflare). מחזיר ERR אם הסקריפט לא הדפיס טוקן.
 bumpprobe(){ local o; o=$(node dev/probe-bump.mjs 2>/dev/null | sed -n 's/^PROBE_BUMP: //p'); [ -n "$o" ] && echo "$o" || echo ERR; }
 PROBES='WEBHOOK_RAW|ZADARMA_PROBE_SIG|ZADARMA_PROBE_PAYLOAD|RETRYPROBE_500'
+# הורג עץ-תהליכים שלם (npx wrangler dev מותיר צאצאי esbuild/workerd יתומים אם
+# הורגים רק את ה-PID שמאזין לפורט — נמדד בפועל, ingest-worker קומיט 4).
+killtree(){ local root="$1" kid; for kid in $(ps -o pid= --ppid "$root" 2>/dev/null); do killtree "$kid"; done; kill -9 "$root" 2>/dev/null; }
 
 [ -n "$SEC" ] || die "ZADARMA_SECRET חסר ב-.env"
 [ -n "$KEY" ] || die "API_KEY חסר ב-.env"
@@ -85,14 +88,42 @@ else
   DFROM=1
   postd "{\"text\":\"DBG-$T\",\"caller_id\":\"972501111111\",\"caller_did\":\"972559661922\"}" >/dev/null
   chk "DEBUG_WEBHOOK_RAW=1 → WEBHOOK_RAW בלוג" "$(yn "$(cnt "$DBGLOG" 'WEBHOOK_RAW' "$DFROM")")" yes
-  chk "DEBUG_WEBHOOK_RAW=1 → פרובי זדרמה בלוג" "$(yn "$(cnt "$DBGLOG" 'ZADARMA_PROBE_PAYLOAD' "$DFROM")")" yes
-  # שורה נפרדת ל-SIG: בלעדיה מחיקת ZADARMA_PROBE_SIG לבדו עוברת את כל השער (אביגיל r1, ממצא 5).
-  chk "DEBUG_WEBHOOK_RAW=1 → חתימת זדרמה בלוג" "$(yn "$(cnt "$DBGLOG" 'ZADARMA_PROBE_SIG' "$DFROM")")" yes
   chk "DEBUG_RETRY_PROBE=1 → RETRYPROBE נותן 500" \
       "$(postd "{\"text\":\"RETRYPROBE-DBG-$T\",\"caller_id\":\"972501111111\",\"caller_did\":\"972559661922\"}")" 500
   xargs -r kill < /tmp/gate-dbg.pids; sleep 3
   ss -ltnH "sport = :$DBGPORT" | grep -q . && echo "    ⚠ פורט $DBGPORT עדיין תפוס — PIDs ב-/tmp/gate-dbg.pids"
 fi
+
+echo "--- 5ב. פרובי-זדרמה (PROBE_SIG/PROBE_PAYLOAD) — עברו ל-Worker (ingest-worker קומיט 4) ---"
+# 🔴 ZADARMA_PROBE_SIG/PAYLOAD כבר לא נכתבים בלוג של Pages — הקוד שמייצר אותם
+# עבר ל-Worker. מרימים Worker-דיבאג בשם *אחר* (--name) כדי לא לחטוף את רישום
+# ה-dev-registry הגלובלי של ה-Worker האמיתי (אביגיל r1 ממצא 5 · עובדות 14, 16).
+WDBGPORT="${GATE_PORT3:?חובה להגדיר GATE_PORT3 ל-Worker-הדיבאג. ראה DoD 8 בבריף ingest-worker}"
+WDBGBASE="http://localhost:$WDBGPORT"
+WDBGLOG=/tmp/gate-ingest-debug.log
+: > "$WDBGLOG"
+eval "$(fnm env --shell bash 2>/dev/null)"; fnm use 22 >/dev/null 2>&1
+CI=1 npx wrangler dev -c workers/ingest/wrangler.jsonc \
+  --persist-to "$PWD/.wrangler/state" \
+  --env-file "$PWD/.env" \
+  --name sms-inbox-ingest-debug --var DEBUG_WEBHOOK_RAW:1 \
+  --port "$WDBGPORT" --inspector-port "$((WDBGPORT + 1000))" \
+  >> "$WDBGLOG" 2>&1 &
+WDBGPID=$!
+for i in $(seq 1 60); do ss -ltnH "sport = :$WDBGPORT" | grep -q . && break; sleep 1; done
+if ! ss -ltnH "sport = :$WDBGPORT" | grep -q .; then
+  printf '    ✗ %-44s Worker-הדיבאג לא עלה\n' "סעיף 5ב"; FAIL=1
+else
+  until [ "$(curl -s -o /dev/null -w '%{http_code}' -m 10 "$WDBGBASE/api/webhook/zadarma?zd_echo=ping")" = 200 ]; do sleep 1; done
+  RW="{\"text\":\"WDBG-$T\",\"caller_id\":\"972501111111\",\"caller_did\":\"972559661922\"}"
+  curl -s -o /dev/null -m 15 -H "Signature: $(sig "$RW")" -F "event=SMS" -F "result=$RW" \
+    "$WDBGBASE/api/webhook/zadarma" >/dev/null
+  chk "DEBUG_WEBHOOK_RAW=1 → פרובי זדרמה בלוג (Worker)" "$(yn "$(cnt "$WDBGLOG" 'ZADARMA_PROBE_PAYLOAD' 1)")" yes
+  # שורה נפרדת ל-SIG: בלעדיה מחיקת ZADARMA_PROBE_SIG לבדו עוברת את כל השער (אביגיל r1, ממצא 5).
+  chk "DEBUG_WEBHOOK_RAW=1 → חתימת זדרמה בלוג (Worker)" "$(yn "$(cnt "$WDBGLOG" 'ZADARMA_PROBE_SIG' 1)")" yes
+fi
+killtree "$WDBGPID"; sleep 3
+ss -ltnH "sport = :$WDBGPORT" | grep -q . && echo "    ⚠ פורט $WDBGPORT עדיין תפוס"
 
 echo "--- 6. חיווט insertWithBump מול D1 אמיתי (miniflare) ---"
 # דרך HTTP אי אפשר לכפות שתי מסירות באותה מילישנייה — receive_date נגזר מהשעון.
