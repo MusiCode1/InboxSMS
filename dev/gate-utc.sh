@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # שער הסלייс utc-timestamps. GATE_PORT ולא PORT.
 set -uo pipefail
-PORT="${GATE_PORT:-5173}"; BASE="http://localhost:$PORT"
+# 🔴 בלי ברירת מחדל: 5173 הוא השרת של המשתמשת, ושער ששולח אליו סנכרון
+# הוא נזק אמיתי. חסר GATE_PORT ⇒ עצירה מיידית עם הודעה.
+PORT="${GATE_PORT:?חובה להגדיר GATE_PORT — ראה מתכון ההרמה ב-§0 של הבריף}"; BASE="http://localhost:$PORT"
 SEC=$(grep '^ZADARMA_SECRET=' .env | cut -d= -f2- | tr -d "'\"" | tr -d '\r\n')
 KEY=$(grep '^API_KEY=' .env | cut -d= -f2- | tr -d "'\"" | tr -d '\r\n')
 FAIL=0
