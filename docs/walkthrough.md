@@ -1,5 +1,50 @@
 # InboxSMS - יומן פיתוח
 
+## 2026-08-23 19:45
+
+### סלייס `ingest-worker` — סבב תיקונים אחרי אימות-דיף של אביגיל (`ingest-worker-avigail-diff.md`, FIX-FIRST)
+
+אביגיל בדקה את הדיף (`913b287..aa72d55`) במקום את הבריף, ומדדה שלושה מסלולים
+🔴 שבהם הקליטה מתה בייצור וכל משטח-תצפית מדווח הצלחה — הפער שבין "עובד בשני
+שרתי-dev" לבין "מגיע לייצור". אפס באגים בקוד המוצר עצמו. תוקנו שלושת החוסמים
+ותיקון 🟡 אחד, ונרשם חוב עבור שני ממצאי-🟡 נוספים (פירוט מלא ב"סטיות מהתכנון",
+סטייה 10, ב-`docs/briefs/ingest-worker.md`).
+
+- **רשימת-ה-IP (🔴)**: `hasLoopbackIP()` חדשה (`src/lib/ingest/zadarma.ts`) —
+  `apiLogger.warn` בכל אימות-webhook כש-`ZADARMA_ALLOWED_IPS` בפועל מכיל
+  `127.0.0.1`/`::1` (ערך-הפיתוח שבשימוש ב-`.env`). נמדד: 5 אזהרות בריצה
+  המקומית. שורות-שער חדשות בשני הכיוונים: IP מחוץ לרשימת-הפיתוח → 401
+  (`gate-ingest §3`), ו-IP **אמיתי** של זדרמה (`185.45.152.40`) → 200 מול
+  Worker-דיבאג עם ברירת-המחדל של הייצור (`--var ZADARMA_ALLOWED_IPS:` ריק,
+  `--name` אחר, `gate-ingest §10`).
+- **`scheduled()` שקרי (🔴)**: `pullFailed()` חדשה (`src/lib/ingest/pull.ts`,
+  TDD) — `errors.length > 0 && inserted === 0`. `workers/ingest/src/index.ts`
+  זורק אחרי שהתוצאה כבר נרשמה בלוג. נמדד בשני הכיוונים: ימות נגישה →
+  `/__scheduled` נשאר 200; ימות בלתי-נגישה, מול Worker-דיבאג נפרד
+  (`--var API_URL:http://127.0.0.1:9/`) → מאדים ל-500.
+- **אין דרך לפרוס את ה-Worker (🔴)**: `deploy:ingest` חדש (`wrangler deploy -c
+  workers/ingest/wrangler.jsonc`), `deploy:cloudflare` מריץ Worker ואז Pages,
+  `deploy:ingest-secrets` (`dev/deploy-secrets-ingest.sh`) — רשימה מפורשת בלי
+  `ZADARMA_ALLOWED_IPS`, ו-`deploy:cloudflare-secrets` הישן **חסום** (היה דוחף
+  את כל 14 המפתחות מ-`.env`, כולל סודות-הספקים, בחזרה ל-Pages). ראנבוק-פריסה
+  מלא ב-`README.md § פריסה לייצור`. ⚠️ לא נפרס דבר — רק נכתב המסלול.
+- **אין כיסוי ל-`src/lib/server/ingest/index.ts` (🟡)**: הקובץ מייבא `$env`
+  ברמת המודול ולכן לא ניתן לייבא אותו ב-`node --test` (`ERR_MODULE_NOT_FOUND`,
+  נמדד). הלוגיקה הטהורה של `ingestWebhook()` חולצה ל-`$lib/ingest/webhookProxy.ts`
+  החדש (בלי `$env`, אותו דפוס כמו `pull.ts`/`zadarma.ts`), עם 6 טסטים חדשים.
+  `ingest/index.ts` הפך לעטיפה דקה; השומר על `$lib/server` לא נפגע.
+- **סלאש-סופי (🟢)**: `matchWebhookProvider()` חדש (`src/lib/ingest/types.ts`,
+  TDD) — רג'קס עם `\/?` אופציונלי. שורת-שער חדשה.
+
+**Verification**: `npm run check` → 0/0 · `tsc -p workers/ingest --noEmit` →
+exit 0 · `npm run test:unit` → 137 pass, 0 fail (מ-119) · `npm run build` →
+exit 0 · `./dev/gate-ingest.sh` → PASS 33/33 (מ-27) · `gate-utc.sh` → PASS ·
+`gate-m2m-api.sh` → PASS · `gate-dedup.sh` → PASS. שני השרתים הורמו, נבדקו,
+ירדו נקי (killtree על עץ-התהליכים השלם — נתפסה בדרך אגב אותה מלכודת
+שהבריף כבר מתעד: הריגת רק ה-PID שמאזין לפורט משאירה צאצאי esbuild/workerd
+יתומים), והורמו מחדש כדי לוודא שההפעלה עצמה נקייה. אומת בסיום: אפס
+מאזינים זרים, `~/.config/.wrangler/registry/` ריק.
+
 ## 2026-08-23 18:20
 
 ### סלייס `ingest-worker` — סבב תיקונים אחרון אחרי אימות-הסוף (`ingest-worker-calev-final.md`, GO)
