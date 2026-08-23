@@ -2,9 +2,9 @@ import { checkApiKey } from '../../../src/lib/pure/apiKey.ts';
 import { isDebugOn } from '../../../src/lib/pure/debugFlags.ts';
 import { apiLogger } from '../../../src/lib/server/logger.ts';
 import { D1MessageStore } from '../../../src/lib/server/db/d1.ts';
-import { pullAll, listNumbers } from '../../../src/lib/ingest/pull.ts';
+import { pullAll, listNumbers, pullFailed } from '../../../src/lib/ingest/pull.ts';
 import { zadarmaEcho, verifyZadarma, parseZadarma } from '../../../src/lib/ingest/zadarma.ts';
-import { KNOWN_WEBHOOK_PROVIDERS } from '../../../src/lib/ingest/types.ts';
+import { KNOWN_WEBHOOK_PROVIDERS, matchWebhookProvider } from '../../../src/lib/ingest/types.ts';
 import type { IngestConfig } from '../../../src/lib/ingest/types.ts';
 
 /**
@@ -222,9 +222,8 @@ export default {
 			return withSource(await handleInternalNumbers(request, env));
 		}
 
-		const webhookMatch = url.pathname.match(/^\/api\/webhook\/([^/]+)$/);
-		if (webhookMatch) {
-			const provider = webhookMatch[1];
+		const provider = matchWebhookProvider(url.pathname);
+		if (provider !== null) {
 			if (request.method === 'GET') {
 				return withSource(await handleWebhookGet(request, provider));
 			}
@@ -237,9 +236,14 @@ export default {
 	},
 
 	/**
-	 * אינו בולע חריגות — חריגה ב-cron היא אי-נוחות, לא אובדן, והשקיפות שווה
-	 * יותר (וזה מה שנותן ל-`/__scheduled` (עם `--test-scheduled`) את היכולת
-	 * להיכשל ב-500 כשההנדלר זורק).
+	 * 🔴 `pullAll` בולעת שגיאת-ספק ומחזירה אותה כערך (`pull.ts`) — `scheduled()`
+	 * אינו יכול "לתת לחריגה לעבור" כי אין חריגה. ולכן: תמיד מתעד את התוצאה
+	 * (הראיה נשארת גם כשזורקים למטה), ואז זורק במפורש כש-`pullFailed()` אומרת
+	 * שהקליטה מתה לגמרי — אף ספק לא הצליח להכניס שורה, ולפחות אחד זרק. זה מה
+	 * שנותן ל-`/__scheduled` (עם `--test-scheduled`) את היכולת להיכשל ב-500:
+	 * לא כי ההנדלר עצמו זרק חריגה בלתי-צפויה, אלא כי אנחנו בוחרים להפוך כשל-
+	 * קליטה לכשל-cron גלוי, במקום "100% הצלחה" שקרי בלוח-המחוונים של Cloudflare
+	 * (אביגיל, diff-review, ממצא 3 🔴).
 	 */
 	async scheduled(controller: ScheduledController, env: Env): Promise<void> {
 		const result = await pullAll(configFrom(env), new D1MessageStore(env.SMS_DB));
@@ -247,5 +251,8 @@ export default {
 			{ cron: controller.cron, inserted: result.inserted, errors: result.errors },
 			'SCHEDULED_PULL'
 		);
+		if (pullFailed(result)) {
+			throw new Error(`ingest: הקליטה נכשלה לגמרי — ${JSON.stringify(result.errors)}`);
+		}
 	}
 };

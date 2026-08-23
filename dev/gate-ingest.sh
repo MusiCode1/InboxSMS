@@ -13,6 +13,9 @@ gt(){ case "$1|$2" in *ERR*) echo ERR;; *) [ "$1" -gt "$2" ] && echo yes || echo
 q(){ npx wrangler d1 execute sms-inbox-db --local --command="$1" --json 2>/dev/null \
      | python3 -c 'import sys,json;r=sys.stdin.read();i=r.find("[");o=json.loads(r[i:])[0]["results"];print(o[0][list(o[0])[0]] if o else "EMPTY")' 2>/dev/null || echo ERR; }
 sig(){ node -e 'const{createHmac}=require("node:crypto");process.stdout.write(Buffer.from(createHmac("sha1",process.argv[2]).update(process.argv[1]).digest("hex")).toString("base64"))' "$1" "$SEC"; }
+# הורג עץ-תהליכים שלם (npx wrangler dev מותיר צאצאי esbuild/workerd יתומים אם
+# הורגים רק את ה-PID שמאזין לפורט — נמדד בפועל, ingest-worker קומיט 4, gate-dedup.sh §5ב).
+killtree(){ local sig="$1" root="$2" kid; for kid in $(ps -o pid= --ppid "$root" 2>/dev/null); do killtree "$sig" "$kid"; done; kill "-$sig" "$root" 2>/dev/null; }
 
 srv(){ ME="$(pwd -P)"
   for pid in $(ss -ltnpH "sport = :$1" 2>/dev/null | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u); do
@@ -57,6 +60,11 @@ chk "ההודעה נשמרה ב-D1"       "$(q "SELECT count(*) n FROM messages 
 chk "חתימה שגויה → 401"        "$(curl -s -o /dev/null -w '%{http_code}' -m 20 -H "Signature: bogus" -F "event=SMS" -F "result=$R" "$W/api/webhook/zadarma" 2>/dev/null || echo ERR)" 401
 # חייב לענות 4xx אמיתי — לא "000" של שרת שאינו קיים, ולא 500
 chk "גוף פגום → 4xx (ולא 500, ולא שרת מת)" "$(C=$(curl -s -o /dev/null -w '%{http_code}' -m 20 -X POST -H 'Content-Type: application/json' -d '{}' "$W/api/webhook/zadarma" 2>/dev/null); case "$C" in 4??) echo ok;; *) echo "$C";; esac)" ok
+# IP מחוץ לרשימת-הפיתוח (127.0.0.1,::1 ב-.env) → 401. אביגיל, diff-review, ממצא 2 🔴:
+# אף שער לא נגע בענף הזה קודם — הרשימה היא ההגנה היחידה כי חתימה אינה חובה (זדרמה.ts:93).
+chk "IP מחוץ לרשימה (X-Forwarded-For) → 401" "$(curl -s -o /dev/null -w '%{http_code}' -m 20 -H "Signature: $(sig "$R")" -H "X-Forwarded-For: 203.0.113.9" -F "event=SMS" -F "result=$R" "$W/api/webhook/zadarma" 2>/dev/null || echo ERR)" 401
+# סלאש-סופי — הכתובת המדובקת בפועל בפאנל של זדרמה. ממצא 7 🟢.
+chk "GET עם סלאש-סופי (zd_echo) ל-Worker → 200" "$(curl -s -o /dev/null -w '%{http_code}' -m 20 "$W/api/webhook/zadarma/?zd_echo=slash-$$" 2>/dev/null || echo ERR)" 200
 
 echo "--- 4. cron ניתן להפעלה מקומית ---"
 chk "/__scheduled מפעיל את ה-handler" "$(curl -s -o /dev/null -w '%{http_code}' -m 60 "$W/__scheduled" 2>/dev/null || echo ERR)" 200
@@ -114,5 +122,45 @@ chk "/api/sync: inserted מספרי ו-errors ריק" "$(echo "$S9" | python3 -c
 sleep 2
 chk "חמש השורות שנמחקו חזרו מהמשיכה"          "$(gt "$(q "SELECT count(*) n FROM messages WHERE provider='yemot'")" "$B9")" yes
 rm -f "$HF"
+
+echo "--- 10. קונפיג דמוי-ייצור: רשימת-ה-IP האמיתית, ו-scheduled() שמסוגל להאדים ---"
+# Worker-דיבאג נפרד — --name אחר (לא לחטוף את רישום ה-Worker האמיתי, כמו gate-dedup.sh §5ב):
+# ZADARMA_ALLOWED_IPS ריק ⇒ נופל לברירת-המחדל של הקוד (IPs אמיתיים של זדרמה, לא רשימת-הפיתוח),
+# ו-API_URL מצביע על פורט מת ⇒ ימות בלתי-נגישה, בדיוק כמו אביגיל מדדה (diff-review, ממצא 3).
+PDPORT="${GATE_PROD_DEBUG_PORT:?חובה להגדיר GATE_PROD_DEBUG_PORT — פורט פנוי ל-Worker-דיבאג דמוי-ייצור. ראה סעיף 10 ב-gate-ingest.sh}"
+PDBASE="http://localhost:$PDPORT"
+PDLOG=/tmp/gate-ingest-proddebug.log
+: > "$PDLOG"
+CI=1 npx wrangler dev -c workers/ingest/wrangler.jsonc \
+  --persist-to "$PWD/.wrangler/state" \
+  --env-file "$PWD/.env" \
+  --name sms-inbox-ingest-proddebug \
+  --var ZADARMA_ALLOWED_IPS: --var API_URL:http://127.0.0.1:9/ \
+  --port "$PDPORT" --inspector-port "$((PDPORT + 1000))" \
+  --test-scheduled \
+  >> "$PDLOG" 2>&1 &
+PDPID=$!
+for i in $(seq 1 60); do ss -ltnH "sport = :$PDPORT" | grep -q . && break; sleep 1; done
+if ! ss -ltnH "sport = :$PDPORT" | grep -q .; then
+  printf '    ✗ %-48s Worker-הדיבאג דמוי-הייצור לא עלה\n' "סעיף 10"; FAIL=1
+else
+  R10A="{\"text\":\"ip-gate-prod-$$\",\"caller_id\":\"972501111111\",\"caller_did\":\"972559661922\"}"
+  chk "IP אמיתי של זדרמה, ברירת-המחדל של הייצור → 200" \
+    "$(curl -s -o /dev/null -w '%{http_code}' -m 20 -H "Signature: $(sig "$R10A")" -H "X-Forwarded-For: 185.45.152.40" -F "event=SMS" -F "result=$R10A" "$PDBASE/api/webhook/zadarma" 2>/dev/null || echo ERR)" 200
+  R10B="{\"text\":\"ip-gate-outside-$$\",\"caller_id\":\"972501111111\",\"caller_did\":\"972559661922\"}"
+  chk "IP מחוץ לרשימה, ברירת-המחדל של הייצור → 401" \
+    "$(curl -s -o /dev/null -w '%{http_code}' -m 20 -H "Signature: $(sig "$R10B")" -H "X-Forwarded-For: 203.0.113.9" -F "event=SMS" -F "result=$R10B" "$PDBASE/api/webhook/zadarma" 2>/dev/null || echo ERR)" 401
+  chk "ימות בלתי-נגישה → /__scheduled מאדים" \
+    "$(curl -s -o /dev/null -w '%{http_code}' -m 60 "$PDBASE/__scheduled" 2>/dev/null || echo ERR)" 500
+fi
+killtree TERM "$PDPID" 2>/dev/null
+for i in $(seq 1 10); do kill -0 "$PDPID" 2>/dev/null || break; sleep 0.5; done
+kill -0 "$PDPID" 2>/dev/null && killtree KILL "$PDPID"
+sleep 1
+ss -ltnH "sport = :$PDPORT" | grep -q . && echo "    ⚠ פורט $PDPORT עדיין תפוס"
+REGPD="$HOME/.config/.wrangler/registry/sms-inbox-ingest-proddebug"
+chk "רשומת sms-inbox-ingest-proddebug נעלמה מהרישום" "$([ -f "$REGPD" ] && echo present || echo absent)" absent
+[ -f "$REGPD" ] && rm -f "$REGPD"
+rm -f "$PDLOG"
 
 [ $FAIL -eq 0 ] && { echo "GATE: PASS"; exit 0; } || { echo "GATE: FAIL"; exit 1; }

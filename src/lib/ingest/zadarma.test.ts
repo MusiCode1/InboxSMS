@@ -5,7 +5,8 @@ import {
 	ZADARMA_DEFAULT_ALLOWED_IPS,
 	verifyZadarma,
 	parseZadarma,
-	zadarmaEcho
+	zadarmaEcho,
+	hasLoopbackIP
 } from './zadarma.ts';
 import type { IngestConfig } from './types.ts';
 
@@ -102,6 +103,27 @@ describe('verifyZadarma', () => {
 			}),
 			true
 		);
+	});
+});
+
+describe('hasLoopbackIP', () => {
+	// אביגיל, ingest-worker diff-review, ממצא 2 🔴: ערך-הפיתוח של
+	// ZADARMA_ALLOWED_IPS (127.0.0.1,::1) דוחה את זדרמה האמיתית בלי שום סימן.
+	// אם הוא יגיע ל-Worker בייצור — זו אזהרה רועשת, לא שקט.
+	test('127.0.0.1 ברשימה ⇒ true', () => {
+		assert.equal(hasLoopbackIP(['127.0.0.1', '::1']), true);
+	});
+
+	test('::1 לבדו ⇒ true', () => {
+		assert.equal(hasLoopbackIP(['::1']), true);
+	});
+
+	test('רשימת-ייצור אמיתית (IPs של זדרמה) ⇒ false', () => {
+		assert.equal(hasLoopbackIP(ZADARMA_DEFAULT_ALLOWED_IPS.split(',')), false);
+	});
+
+	test('רשימה ריקה ⇒ false', () => {
+		assert.equal(hasLoopbackIP([]), false);
 	});
 });
 

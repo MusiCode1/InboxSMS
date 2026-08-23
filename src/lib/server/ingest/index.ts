@@ -1,6 +1,7 @@
 import { env } from '$env/dynamic/private';
 import { apiLogger } from '../logger';
 import type { PullResult } from '$lib/ingest/types';
+import { INTERNAL_BASE, proxyWebhook } from '../../ingest/webhookProxy.ts';
 
 /**
  * צד Pages של ה-Service Binding. אותה תבנית כמו `initDB`/`initKV`
@@ -36,9 +37,6 @@ export function initIngest(platform?: App.Platform): void {
 export function getIngest(): IngestBinding | null {
 	return binding;
 }
-
-/** Host פנימי בלבד — לעולם לא יוצא מה-binding. דרוש כי `fetch` מצפה ל-URL מלא. */
-const INTERNAL_BASE = 'http://ingest.internal';
 
 function authHeaders(): HeadersInit {
 	const key = env.API_KEY;
@@ -106,7 +104,9 @@ export async function ingestNumbers(): Promise<{
 
 /**
  * אינה זורקת. `null` = אין binding בכלל — הקורא (route) מחליט מה לעשות
- * (לעולם לא 500, ראו `+server.ts`).
+ * (לעולם לא 500, ראו `+server.ts`). הלוגיקה הטהורה (סינון כותרות, קידוד
+ * הספק, בניית ה-Response המקומי) עברה ל-`$lib/ingest/webhookProxy.ts` כדי
+ * שאפשר יהיה לבדוק אותה ביוניט־טסט בלי `$env` (אביגיל, diff-review, ממצא 4).
  */
 export async function ingestWebhook(args: {
 	provider: string;
@@ -118,42 +118,5 @@ export async function ingestWebhook(args: {
 }): Promise<Response | null> {
 	const ingest = getIngest();
 	if (!ingest) return null;
-
-	// הספקים (זדרמה/ימות) לא שולחים cookie/authorization — אלה שייכים לסשן
-	// הדפדפן של המשתמשת, ואין ל-Worker בהן צורך (כלב, בדיקת-שלב, ממצא 8).
-	const headers = new Headers(args.headers);
-	headers.delete('cookie');
-	headers.delete('authorization');
-	// content-length/transfer-encoding מתארות את הגוף שהמקור שלח, לא את הגוף
-	// ש-`args.body` מכיל בפועל — כשהשניים אינם תואמים undici זורק ("Request
-	// body length does not match content-length header"), ה-Worker לא רואה
-	// כלום, וההודעה נבלעת עם 200 (כלב, אימות-סוף-סלייס, ממצא 1). אלה כותרות
-	// של שכבת-ההעברה; fetch יקבע אותן מחדש נכון לפי הגוף שנשלח בפועל.
-	headers.delete('content-length');
-	headers.delete('transfer-encoding');
-	headers.set('CF-Connecting-IP', args.clientIp);
-
-	try {
-		const raw = await ingest.fetch(
-			`${INTERNAL_BASE}/api/webhook/${encodeURIComponent(args.provider)}${args.search}`,
-			{
-				method: args.method,
-				headers,
-				body: args.body ?? undefined
-			}
-		);
-		// 🔴 ה-Response שחוזר מה-binding אינו מזוהה ע"י `instanceof Response` של
-		// SvelteKit ("handler should return a Response object") — realm אחר
-		// (workerd, לא Node). בונים מופע-Response מקומי מהתוכן והסטטוס.
-		const bodyBuffer = await raw.arrayBuffer();
-		return new Response(bodyBuffer, {
-			status: raw.status,
-			statusText: raw.statusText,
-			headers: raw.headers
-		});
-	} catch (error) {
-		const message = error instanceof Error ? error.message : 'unknown';
-		apiLogger.error({ error: message, provider: args.provider }, 'Ingest: פרוקסי webhook נכשל');
-		return null;
-	}
+	return proxyWebhook(ingest, args);
 }

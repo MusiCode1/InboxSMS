@@ -30,3 +30,14 @@ export interface PullResult {
 
 /** ספקי-webhook מוכרים — ה-Worker מחזיר 404 לכל השאר (קומיט 3). */
 export const KNOWN_WEBHOOK_PROVIDERS = ['zadarma'] as const;
+
+/**
+ * `/api/webhook/<provider>` עם סלאש-סופי אופציונלי — זו בדיוק הכתובת שעומדת
+ * להיות מודבקת בפאנל של זדרמה, וסלאש עודף שם אסור שיהפוך ל-404 (אביגיל,
+ * ingest-worker diff-review, ממצא 7 🟢). מחזיר `null` כשאין התאמה.
+ */
+const WEBHOOK_PATH_RE = /^\/api\/webhook\/([^/]+)\/?$/;
+export function matchWebhookProvider(pathname: string): string | null {
+	const match = pathname.match(WEBHOOK_PATH_RE);
+	return match ? match[1] : null;
+}

@@ -13,9 +13,30 @@ import { apiLogger } from '../server/logger.ts';
 export const ZADARMA_DEFAULT_ALLOWED_IPS =
 	'185.45.152.40,185.45.152.41,185.45.152.42,185.45.152.43';
 
+const LOOPBACK_IPS = ['127.0.0.1', '::1'];
+
+/**
+ * `true` ⇒ הרשימה היא ערך-פיתוח, לא ערך-ייצור. ZADARMA_ALLOWED_IPS=127.0.0.1,::1
+ * (הערך שבשימוש מקומי, `.env`) דוחה את כל מסירות זדרמה האמיתיות אם הוא יגיע
+ * ל-Worker (אביגיל, diff-review, ממצא 2 🔴).
+ */
+export function hasLoopbackIP(ips: string[]): boolean {
+	return ips.some((ip) => LOOPBACK_IPS.includes(ip));
+}
+
 function getAllowedIPs(cfg: IngestConfig): string[] {
 	const raw = cfg.zadarmaAllowedIps || ZADARMA_DEFAULT_ALLOWED_IPS;
-	return raw.split(',').map((ip) => ip.trim());
+	const ips = raw.split(',').map((ip) => ip.trim());
+	if (hasLoopbackIP(ips)) {
+		// 🔴 אזהרה רועשת בכוונה — נכתבת בכל אימות webhook, לא רק פעם אחת. בפיתוח
+		// זה רעש צפוי (ה-`.env` המקומי משתמש בדיוק בערך הזה); בייצור זו נורה
+		// אדומה: כל מסירה מזדרמה עומדת להידחות ב-401 בלי 5xx ובלי שער שמאדים.
+		apiLogger.warn(
+			{ allowedIps: ips },
+			'Zadarma: ZADARMA_ALLOWED_IPS מכיל loopback — זהו ערך-פיתוח. אם זו סביבת-ייצור, כל מסירה אמיתית תידחה'
+		);
+	}
+	return ips;
 }
 
 function verifySignature(data: string, signature: string, secret: string): boolean {

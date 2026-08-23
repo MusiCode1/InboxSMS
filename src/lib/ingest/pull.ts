@@ -54,6 +54,16 @@ export async function pullAll(cfg: IngestConfig, store: IngestStore): Promise<Pu
 	return pullFrom(PROVIDERS, cfg, store);
 }
 
+/**
+ * «קרון נכשל לגמרי» — אף ספק לא הצליח להכניס ולו שורה אחת, ולפחות ספק אחד
+ * זרק. הצלחה חלקית (`inserted > 0`) אינה כשל, וגם לא ריצה תקינה שפשוט לא
+ * הייתה בה שורה חדשה (`errors: []`, `inserted: 0` — המצב הרגיל בין קרונים).
+ * `scheduled()` ב-Worker זורק בדיוק כשזה `true` (אביגיל, diff-review, ממצא 3).
+ */
+export function pullFailed(result: PullResult): boolean {
+	return result.errors.length > 0 && result.inserted === 0;
+}
+
 /** מספר-הבית + מספרי זדרמה, מנורמלים ב-`formatPhone`, בלי כפילויות. */
 export async function listNumbers(
 	cfg: IngestConfig

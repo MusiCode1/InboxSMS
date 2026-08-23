@@ -1,7 +1,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { pullFrom, listNumbers } from './pull.ts';
-import type { IngestConfig, IngestStore } from './types.ts';
+import { pullFrom, listNumbers, pullFailed } from './pull.ts';
+import type { IngestConfig, IngestStore, PullResult } from './types.ts';
 import type { Message } from '$lib/types';
 
 function fakeStore(): IngestStore & { calls: { messages: Message[]; provider: string }[] } {
@@ -55,6 +55,25 @@ describe('pullFrom', () => {
 		const result = await pullFrom([{ name: 'ok', fetch: async () => [] }], cfg, store);
 		assert.deepEqual(result, { inserted: 0, errors: [] });
 		assert.equal(store.calls.length, 0);
+	});
+});
+
+describe('pullFailed', () => {
+	// אביגיל, ingest-worker דיף-ריוויו, ממצא 3 🔴: scheduled() חייב להיות מסוגל
+	// להיכשל כשהקליטה מתה, אבל לא כשפשוט אין מה למשוך.
+	test('אף ספק לא הצליח, ולפחות שגיאה אחת ⇒ נכשל', () => {
+		const result: PullResult = { inserted: 0, errors: [{ provider: 'yemot', message: 'boom' }] };
+		assert.equal(pullFailed(result), true);
+	});
+
+	test('חלק הצליחו וחלק נכשלו (inserted>0) ⇒ לא נכשל — הצלחה חלקית אינה כשל מוחלט', () => {
+		const result: PullResult = { inserted: 3, errors: [{ provider: 'yemot', message: 'boom' }] };
+		assert.equal(pullFailed(result), false);
+	});
+
+	test('אין שגיאות ואין מה להכניס (המצב הרגיל בין ריצות cron) ⇒ לא נכשל', () => {
+		const result: PullResult = { inserted: 0, errors: [] };
+		assert.equal(pullFailed(result), false);
 	});
 });
 
